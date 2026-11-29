@@ -26,6 +26,7 @@ public sealed class RawInputCaptureService : IAsyncDisposable
     private int _cursorOriginY;
     private int _cursorOriginValid;
     private long _droppedPackets;
+    private long _lastIgnoredReportQpc;
     private bool _started;
 
     public RawInputCaptureService(int packetQueueCapacity = 8_192)
@@ -61,6 +62,8 @@ public sealed class RawInputCaptureService : IAsyncDisposable
     public event EventHandler? PacketDropped;
 
     public event EventHandler? DevicesChanged;
+
+    public event EventHandler<string>? IgnoredMouseMovement;
 
     public event EventHandler<Exception>? ServiceError;
 
@@ -324,6 +327,17 @@ public sealed class RawInputCaptureService : IAsyncDisposable
             var selected = Volatile.Read(ref _selectedDeviceId);
             if (!RawInputDeviceFilter.IsSelected(mouseEvent, selected))
             {
+                if (mouseEvent.HasMovement && !string.IsNullOrWhiteSpace(mouseEvent.DeviceId))
+                {
+                    var minInterval = QpcFrequency / 2;
+                    var previous = Volatile.Read(ref _lastIgnoredReportQpc);
+                    if (qpc - previous >= minInterval &&
+                        Interlocked.CompareExchange(ref _lastIgnoredReportQpc, qpc, previous) == previous)
+                    {
+                        IgnoredMouseMovement?.Invoke(this, mouseEvent.DeviceId);
+                    }
+                }
+
                 return;
             }
 

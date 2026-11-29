@@ -34,7 +34,7 @@ def build_notebook() -> dict:
         2. Exécuter les cellules dans l'ordre. Importer `mousemotion-colab-bundle.zip`.
         3. Régler les paramètres puis lancer l'entraînement.
         4. Télécharger l'archive finale et extraire `model` dans
-           `C:/Users/RAID/Desktop/ai/artifacts/colab-model`. Dans l'application,
+           `C:/Users/RAID/Desktop/MouseMotionLab/artifacts/colab-model`. Dans l'application,
            choisir **Diffusion** et indiquer `artifacts/colab-model`.
 
         L'archive d'entrée contient le code ML et une copie cohérente des captures SQLite.
@@ -132,27 +132,31 @@ def build_notebook() -> dict:
         Un GPU plus rapide accélère le calcul ; il ne garantit pas une meilleure qualité.
         Garder la même seed et le même batch pour comparer des durées d'entraînement.
 
-        Commencer par les canaux `64,128,256` et un batch de `8`.
+        Commencer par les canaux `64,128,256,256` (4 niveaux avec self-attention globale) et un batch de `16`.
         Un batch plus grand utilise davantage de VRAM et donne moins de mises à jour
         par epoch. Réduire le batch si une erreur CUDA « out of memory » apparaît.
-        Les trois canaux doivent être des multiples de 8.
+        Tous les canaux (3 à 5 niveaux) doivent être des multiples de 8.
         """),
         make_cell("code", """
         # @title Paramètres d'entraînement
         EPOCHS = 300 # @param {type:"integer"}
         DURATION_EPOCHS = 150 # @param {type:"integer"}
-        BATCH_SIZE = 8 # @param {type:"integer"}
+        BATCH_SIZE = 16 # @param {type:"integer"}
         LEARNING_RATE = 0.0002 # @param {type:"number"}
         DURATION_LEARNING_RATE = 0.001 # @param {type:"number"}
         WEIGHT_DECAY = 0.0001 # @param {type:"number"}
         EMA_DECAY = 0.999 # @param {type:"number"}
-        CHANNELS = "64,128,256" # @param {type:"string"}
+        CHANNELS = "64,128,256,256" # @param {type:"string"}
+        USE_ATTENTION = True # @param {type:"boolean"}
+        POSITION_LOSS_WEIGHT = 0.25 # @param {type:"number"}
+        VELOCITY_LOSS_WEIGHT = 0.15 # @param {type:"number"}
+        GUIDANCE_SCALE = 1.5 # @param {type:"number"}
         SEED = 42 # @param {type:"integer"}
         SAMPLING_STEPS = 50 # @param {type:"integer"}
         EVALUATION_SAMPLES = 128 # @param {type:"integer"}
 
         channels = tuple(int(item.strip()) for item in CHANNELS.split(","))
-        assert len(channels) == 3 and all(x > 0 and x % 8 == 0 for x in channels)
+        assert 3 <= len(channels) <= 5 and all(x > 0 and x % 8 == 0 for x in channels)
         assert EPOCHS > 0 and DURATION_EPOCHS > 0 and BATCH_SIZE > 0
         assert LEARNING_RATE > 0 and DURATION_LEARNING_RATE > 0 and WEIGHT_DECAY >= 0
         assert 0 <= EMA_DECAY < 1 and 1 <= SAMPLING_STEPS <= 1000
@@ -161,6 +165,8 @@ def build_notebook() -> dict:
             epochs=EPOCHS, duration_epochs=DURATION_EPOCHS, batch_size=BATCH_SIZE,
             learning_rate=LEARNING_RATE, duration_learning_rate=DURATION_LEARNING_RATE,
             weight_decay=WEIGHT_DECAY, ema_decay=EMA_DECAY, channels=channels,
+            use_attention=USE_ATTENTION, position_loss_weight=POSITION_LOSS_WEIGHT,
+            velocity_loss_weight=VELOCITY_LOSS_WEIGHT, guidance_scale=GUIDANCE_SCALE,
             seed=SEED, sampling_steps=SAMPLING_STEPS, device="cuda", num_workers=0,
         )
         print(CONFIG)
@@ -240,16 +246,27 @@ def build_notebook() -> dict:
         DY = 1000 # @param {type:"integer"}
         DPI = 800 # @param {type:"integer"}
         GENERATION_SEED = 42 # @param {type:"integer"}
+        TASK_TYPE = "static_sixshot" # @param ["", "free_flick", "static_gridshot", "static_sixshot", "micro_adjust", "dynamic_strafe", "target_switch", "coverage_drill"]
+        TARGET_RADIUS_MM = 1.0 # @param {type:"number"}
         import numpy as np
         generator = TrajectoryGenerator(ARTIFACT, device="cuda")
         fig, ax = plt.subplots(figsize=(7, 7))
+        selected_task = TASK_TYPE or None
+        selected_radius = TARGET_RADIUS_MM if TARGET_RADIUS_MM > 0 else None
         for mode in ("baseline", "diffusion"):
-            result = generator.generate(TrajectoryRequest(DX, DY, DPI, 1000, GENERATION_SEED, mode))
+            result = generator.generate(
+                TrajectoryRequest(
+                    DX, DY, DPI, 1000, GENERATION_SEED, mode,
+                    task_type=selected_task, target_radius_mm=selected_radius,
+                )
+            )
             deltas = np.array([[s.dx, s.dy] for s in result.samples], dtype=np.int64)
             assert tuple(deltas.sum(axis=0)) == (DX, DY)
             positions = np.vstack((np.zeros((1, 2)), np.cumsum(deltas, axis=0)))
             ax.plot(positions[:, 0], positions[:, 1], label=mode)
-            print(mode, "couverture :", result.coverage_score, "avertissements :", result.warnings)
+            print(mode, "durée (ms) :", round(result.click_at_us / 1000.0, 1),
+                  "couverture :", round(result.coverage_score, 3),
+                  "avertissements :", result.warnings)
             (RUN / (mode + "-example.json")).write_text(result.to_json(), encoding="utf-8")
         ax.scatter([0, DX], [0, DY])
         ax.set(xlabel="dx cumulé (counts)", ylabel="dy cumulé (counts)")

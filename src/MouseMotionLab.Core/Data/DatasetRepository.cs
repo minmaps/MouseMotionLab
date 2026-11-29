@@ -6,7 +6,7 @@ namespace MouseMotionLab.Core.Data;
 
 public sealed class DatasetRepository
 {
-    private const int SchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
     private readonly string _connectionString;
     private readonly SemaphoreSlim _writeGate = new(1, 1);
 
@@ -44,19 +44,22 @@ public sealed class DatasetRepository
             var version = Convert.ToInt32(
                 await versionCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
                 System.Globalization.CultureInfo.InvariantCulture);
-            if (version is < 1 or > SchemaVersion)
+            if (version is < 1 or > CurrentSchemaVersion)
             {
                 throw new InvalidDataException(
-                    $"Dataset schema version {version} is not supported by this application ({SchemaVersion}).");
+                    $"Dataset schema version {version} is not supported by this application ({CurrentSchemaVersion}).");
             }
 
             await EnsureTrialDiagnosticsColumnsAsync(connection, cancellationToken).ConfigureAwait(false);
             await EnsureCursorSampleColumnsAsync(connection, cancellationToken).ConfigureAwait(false);
-            if (version < SchemaVersion)
+            await EnsureTaskContextColumnsAsync(connection, cancellationToken).ConfigureAwait(false);
+            await EnsureIndexesAsync(connection, cancellationToken).ConfigureAwait(false);
+
+            if (version < CurrentSchemaVersion)
             {
                 await using var migrateVersion = connection.CreateCommand();
                 migrateVersion.CommandText = "UPDATE schema_info SET version = $version;";
-                migrateVersion.Parameters.AddWithValue("$version", SchemaVersion);
+                migrateVersion.Parameters.AddWithValue("$version", CurrentSchemaVersion);
                 await migrateVersion.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
         }
@@ -131,6 +134,7 @@ public sealed class DatasetRepository
 
     public async Task SaveTrialAsync(TrialCapture trial, CancellationToken cancellationToken = default)
     {
+        var context = trial.EffectiveTaskContext;
         await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -145,12 +149,24 @@ public sealed class DatasetRepository
                         id, session_id, ordinal, armed_qpc, first_motion_qpc, terminal_qpc,
                         target_dx, target_dy, path_length_counts, duration_us,
                         effective_packet_hz, event_count, median_interval_us, max_interval_us,
-                        pause_count, status, rejection_reason, created_utc)
+                        pause_count, status, rejection_reason, created_utc,
+                        task_type, exercise_run_id, chain_index, target_hit,
+                        target_radius_deg, target_distance_world, target_angular_error_deg,
+                        target_ideal_dx_counts, target_ideal_dy_counts,
+                        target_vel_x_deg_s, target_vel_y_deg_s,
+                        initial_vel_x_mm_s, initial_vel_y_mm_s,
+                        start_yaw_deg, start_pitch_deg, reaction_time_ms)
                     VALUES (
                         $id, $sessionId, $ordinal, $armedQpc, $firstMotionQpc, $terminalQpc,
                         $targetDx, $targetDy, $pathLength, $durationUs,
                         $effectiveHz, $eventCount, $medianIntervalUs, $maxIntervalUs,
-                        $pauseCount, $status, $reason, $createdUtc);
+                        $pauseCount, $status, $reason, $createdUtc,
+                        $taskType, $exerciseRunId, $chainIndex, $targetHit,
+                        $targetRadiusDeg, $targetDistanceWorld, $targetAngularErrorDeg,
+                        $targetIdealDx, $targetIdealDy,
+                        $targetVelX, $targetVelY,
+                        $initialVelX, $initialVelY,
+                        $startYawDeg, $startPitchDeg, $reactionTimeMs);
                     """;
                 trialCommand.Parameters.AddWithValue("$id", trial.Id.ToString("D"));
                 trialCommand.Parameters.AddWithValue("$sessionId", trial.SessionId.ToString("D"));
@@ -170,6 +186,22 @@ public sealed class DatasetRepository
                 trialCommand.Parameters.AddWithValue("$status", trial.Status.ToString().ToLowerInvariant());
                 trialCommand.Parameters.AddWithValue("$reason", (object?)trial.RejectionReason ?? DBNull.Value);
                 trialCommand.Parameters.AddWithValue("$createdUtc", trial.CreatedUtc.ToString("O"));
+                trialCommand.Parameters.AddWithValue("$taskType", TrainingTaskTypes.Normalize(context.TaskType));
+                trialCommand.Parameters.AddWithValue("$exerciseRunId", context.ExerciseRunId is { } runId ? runId.ToString("D") : DBNull.Value);
+                trialCommand.Parameters.AddWithValue("$chainIndex", context.ChainIndex);
+                trialCommand.Parameters.AddWithValue("$targetHit", context.TargetHit is { } hit ? (hit ? 1 : 0) : DBNull.Value);
+                trialCommand.Parameters.AddWithValue("$targetRadiusDeg", DbDouble(context.TargetRadiusDeg));
+                trialCommand.Parameters.AddWithValue("$targetDistanceWorld", DbDouble(context.TargetDistanceWorld));
+                trialCommand.Parameters.AddWithValue("$targetAngularErrorDeg", DbDouble(context.TargetAngularErrorDeg));
+                trialCommand.Parameters.AddWithValue("$targetIdealDx", DbDouble(context.TargetIdealDxCounts));
+                trialCommand.Parameters.AddWithValue("$targetIdealDy", DbDouble(context.TargetIdealDyCounts));
+                trialCommand.Parameters.AddWithValue("$targetVelX", DbDouble(context.TargetVelocityXDegPerSec));
+                trialCommand.Parameters.AddWithValue("$targetVelY", DbDouble(context.TargetVelocityYDegPerSec));
+                trialCommand.Parameters.AddWithValue("$initialVelX", DbDouble(context.InitialVelocityXMmPerSec));
+                trialCommand.Parameters.AddWithValue("$initialVelY", DbDouble(context.InitialVelocityYMmPerSec));
+                trialCommand.Parameters.AddWithValue("$startYawDeg", DbDouble(context.StartYawDeg));
+                trialCommand.Parameters.AddWithValue("$startPitchDeg", DbDouble(context.StartPitchDeg));
+                trialCommand.Parameters.AddWithValue("$reactionTimeMs", DbDouble(context.ReactionTimeMs));
                 await trialCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
@@ -255,6 +287,7 @@ public sealed class DatasetRepository
             SELECT target_dx, target_dy
             FROM trials
             WHERE status = 'accepted'
+              AND (target_hit IS NULL OR target_hit = 1)
             ORDER BY created_utc DESC
             LIMIT $limit;
             """;
@@ -270,6 +303,59 @@ public sealed class DatasetRepository
         return result;
     }
 
+    public async Task<string?> GetLastActiveDeviceIdAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT p.device_id
+            FROM trials t
+            JOIN sessions s ON s.id = t.session_id
+            JOIN profiles p ON p.id = s.profile_id
+            WHERE t.status = 'accepted'
+            ORDER BY t.created_utc DESC
+            LIMIT 1;
+            """;
+        var scalar = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return scalar as string;
+    }
+
+    public async Task<DatasetTaskSummary> GetDatasetTaskSummaryAsync(
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT
+                COALESCE(task_type, 'free_flick') AS task_type,
+                COUNT(*) AS total_count,
+                SUM(CASE WHEN target_hit = 1 THEN 1 ELSE 0 END) AS hit_count,
+                SUM(CASE WHEN target_hit = 0 THEN 1 ELSE 0 END) AS miss_count
+            FROM trials
+            WHERE status = 'accepted'
+            GROUP BY COALESCE(task_type, 'free_flick');
+            """;
+
+        var byTask = new Dictionary<string, int>(StringComparer.Ordinal);
+        var totalAccepted = 0;
+        var hitTrials = 0;
+        var missedTrials = 0;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var taskType = TrainingTaskTypes.Normalize(reader.GetString(0));
+            var count = reader.GetInt32(1);
+            var hits = reader.IsDBNull(2) ? 0 : reader.GetInt32(2);
+            var misses = reader.IsDBNull(3) ? 0 : reader.GetInt32(3);
+            byTask[taskType] = byTask.GetValueOrDefault(taskType) + count;
+            totalAccepted += count;
+            hitTrials += hits;
+            missedTrials += misses;
+        }
+
+        return new DatasetTaskSummary(totalAccepted, hitTrials, missedTrials, byTask);
+    }
+
     public async Task<SpeedCurveSummary> GetSpeedCurvesAsync(CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -282,6 +368,7 @@ public sealed class DatasetRepository
             JOIN profiles p ON p.id = s.profile_id
             LEFT JOIN events e ON e.trial_id = t.id
             WHERE t.status = 'accepted'
+              AND (t.target_hit IS NULL OR t.target_hit = 1)
             ORDER BY t.id, e.sequence;
             """;
 
@@ -326,6 +413,9 @@ public sealed class DatasetRepository
         return accumulator.GetSummary();
     }
 
+    private static object DbDouble(double? value) =>
+        value is { } number && double.IsFinite(number) ? number : DBNull.Value;
+
     private async Task<SqliteConnection> OpenConnectionAsync(CancellationToken cancellationToken)
     {
         var connection = new SqliteConnection(_connectionString);
@@ -340,44 +430,78 @@ public sealed class DatasetRepository
         SqliteConnection connection,
         CancellationToken cancellationToken)
     {
-        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await using (var command = connection.CreateCommand())
-        {
-            command.CommandText = "PRAGMA table_info(trials);";
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                columns.Add(reader.GetString(1));
-            }
-        }
-
-        var additions = new (string Name, string Sql)[]
-        {
-            ("median_interval_us", "ALTER TABLE trials ADD COLUMN median_interval_us REAL NOT NULL DEFAULT 0;"),
-            ("max_interval_us", "ALTER TABLE trials ADD COLUMN max_interval_us REAL NOT NULL DEFAULT 0;"),
-            ("pause_count", "ALTER TABLE trials ADD COLUMN pause_count INTEGER NOT NULL DEFAULT 0;")
-        };
-        foreach (var addition in additions)
-        {
-            if (columns.Contains(addition.Name))
-            {
-                continue;
-            }
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = addition.Sql;
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
+        await EnsureColumnsAsync(
+            connection,
+            "trials",
+            [
+                ("median_interval_us", "ALTER TABLE trials ADD COLUMN median_interval_us REAL NOT NULL DEFAULT 0;"),
+                ("max_interval_us", "ALTER TABLE trials ADD COLUMN max_interval_us REAL NOT NULL DEFAULT 0;"),
+                ("pause_count", "ALTER TABLE trials ADD COLUMN pause_count INTEGER NOT NULL DEFAULT 0;")
+            ],
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task EnsureCursorSampleColumnsAsync(
         SqliteConnection connection,
         CancellationToken cancellationToken)
     {
+        await EnsureColumnsAsync(
+            connection,
+            "events",
+            [
+                ("cursor_dx_pixels", "ALTER TABLE events ADD COLUMN cursor_dx_pixels INTEGER NULL;"),
+                ("cursor_dy_pixels", "ALTER TABLE events ADD COLUMN cursor_dy_pixels INTEGER NULL;")
+            ],
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task EnsureTaskContextColumnsAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        await EnsureColumnsAsync(
+            connection,
+            "trials",
+            [
+                ("task_type", "ALTER TABLE trials ADD COLUMN task_type TEXT NOT NULL DEFAULT 'free_flick';"),
+                ("exercise_run_id", "ALTER TABLE trials ADD COLUMN exercise_run_id TEXT NULL;"),
+                ("chain_index", "ALTER TABLE trials ADD COLUMN chain_index INTEGER NOT NULL DEFAULT 0;"),
+                ("target_hit", "ALTER TABLE trials ADD COLUMN target_hit INTEGER NULL;"),
+                ("target_radius_deg", "ALTER TABLE trials ADD COLUMN target_radius_deg REAL NULL;"),
+                ("target_distance_world", "ALTER TABLE trials ADD COLUMN target_distance_world REAL NULL;"),
+                ("target_angular_error_deg", "ALTER TABLE trials ADD COLUMN target_angular_error_deg REAL NULL;"),
+                ("target_ideal_dx_counts", "ALTER TABLE trials ADD COLUMN target_ideal_dx_counts REAL NULL;"),
+                ("target_ideal_dy_counts", "ALTER TABLE trials ADD COLUMN target_ideal_dy_counts REAL NULL;"),
+                ("target_vel_x_deg_s", "ALTER TABLE trials ADD COLUMN target_vel_x_deg_s REAL NULL;"),
+                ("target_vel_y_deg_s", "ALTER TABLE trials ADD COLUMN target_vel_y_deg_s REAL NULL;"),
+                ("initial_vel_x_mm_s", "ALTER TABLE trials ADD COLUMN initial_vel_x_mm_s REAL NULL;"),
+                ("initial_vel_y_mm_s", "ALTER TABLE trials ADD COLUMN initial_vel_y_mm_s REAL NULL;"),
+                ("start_yaw_deg", "ALTER TABLE trials ADD COLUMN start_yaw_deg REAL NULL;"),
+                ("start_pitch_deg", "ALTER TABLE trials ADD COLUMN start_pitch_deg REAL NULL;"),
+                ("reaction_time_ms", "ALTER TABLE trials ADD COLUMN reaction_time_ms REAL NULL;")
+            ],
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task EnsureIndexesAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "CREATE INDEX IF NOT EXISTS ix_trials_task_status ON trials(task_type, status);";
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task EnsureColumnsAsync(
+        SqliteConnection connection,
+        string tableName,
+        IReadOnlyList<(string Name, string Sql)> additions,
+        CancellationToken cancellationToken)
+    {
         var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         await using (var command = connection.CreateCommand())
         {
-            command.CommandText = "PRAGMA table_info(events);";
+            command.CommandText = $"PRAGMA table_info({tableName});";
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -385,11 +509,6 @@ public sealed class DatasetRepository
             }
         }
 
-        var additions = new (string Name, string Sql)[]
-        {
-            ("cursor_dx_pixels", "ALTER TABLE events ADD COLUMN cursor_dx_pixels INTEGER NULL;"),
-            ("cursor_dy_pixels", "ALTER TABLE events ADD COLUMN cursor_dy_pixels INTEGER NULL;")
-        };
         foreach (var addition in additions)
         {
             if (columns.Contains(addition.Name))
@@ -409,7 +528,7 @@ public sealed class DatasetRepository
         );
 
         INSERT INTO schema_info(version)
-        SELECT 3
+        SELECT 4
         WHERE NOT EXISTS (SELECT 1 FROM schema_info);
 
         CREATE TABLE IF NOT EXISTS profiles (
@@ -449,7 +568,23 @@ public sealed class DatasetRepository
             pause_count INTEGER NOT NULL DEFAULT 0,
             status TEXT NOT NULL,
             rejection_reason TEXT NULL,
-            created_utc TEXT NOT NULL
+            created_utc TEXT NOT NULL,
+            task_type TEXT NOT NULL DEFAULT 'free_flick',
+            exercise_run_id TEXT NULL,
+            chain_index INTEGER NOT NULL DEFAULT 0,
+            target_hit INTEGER NULL,
+            target_radius_deg REAL NULL,
+            target_distance_world REAL NULL,
+            target_angular_error_deg REAL NULL,
+            target_ideal_dx_counts REAL NULL,
+            target_ideal_dy_counts REAL NULL,
+            target_vel_x_deg_s REAL NULL,
+            target_vel_y_deg_s REAL NULL,
+            initial_vel_x_mm_s REAL NULL,
+            initial_vel_y_mm_s REAL NULL,
+            start_yaw_deg REAL NULL,
+            start_pitch_deg REAL NULL,
+            reaction_time_ms REAL NULL
         );
 
         CREATE INDEX IF NOT EXISTS ix_trials_session ON trials(session_id, ordinal);
@@ -469,4 +604,3 @@ public sealed class DatasetRepository
         );
         """;
 }
-

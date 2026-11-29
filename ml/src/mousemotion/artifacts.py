@@ -13,6 +13,7 @@ from mousemotion.coverage import CoverageModel
 from mousemotion.models.diffusion import GaussianDiffusion1D
 from mousemotion.models.duration import DurationMixtureNetwork
 from mousemotion.models.unet1d import ConditionalUNet1D
+from mousemotion.tasks import DURATION_CONDITION_DIM, NUM_TASKS, TRAJECTORY_CONDITION_DIM
 
 
 @dataclass(slots=True)
@@ -28,6 +29,7 @@ class LoadedArtifact:
     duration_condition_scale: np.ndarray
     residual_scale: np.ndarray
     device: torch.device
+    schema_version: int = 1
 
 
 def save_artifact(
@@ -67,26 +69,53 @@ def load_artifact(
 ) -> LoadedArtifact:
     root = Path(artifact_directory)
     metadata = json.loads((root / "metadata.json").read_text(encoding="utf-8"))
-    if int(metadata.get("schemaVersion", 0)) != 1:
-        raise ValueError("Unsupported model artifact schema.")
+    schema_version = int(metadata.get("schemaVersion", 0))
+    if schema_version not in {1, 2}:
+        raise ValueError(f"Unsupported model artifact schema: {schema_version}.")
     selected_device = torch.device(device)
     model_config = metadata["model"]
     channels = tuple(int(item) for item in model_config["channels"])
-    unet = ConditionalUNet1D(
-        condition_dim=4,
-        channels=channels,  # type: ignore[arg-type]
-        embedding_dim=int(model_config["embeddingDim"]),
-    )
+
+    if schema_version == 1:
+        unet = ConditionalUNet1D(
+            condition_dim=4,
+            channels=channels,
+            embedding_dim=int(model_config["embeddingDim"]),
+            num_tasks=0,
+            use_attention=False,
+            use_phase_channel=False,
+            kernel_size=3,
+        )
+        duration = DurationMixtureNetwork(
+            condition_dim=3,
+            hidden_dim=int(model_config["durationHiddenDim"]),
+            components=int(model_config["durationComponents"]),
+            num_tasks=0,
+        )
+    else:
+        unet = ConditionalUNet1D(
+            condition_dim=int(model_config.get("conditionDim", TRAJECTORY_CONDITION_DIM)),
+            channels=channels,
+            embedding_dim=int(model_config["embeddingDim"]),
+            num_tasks=int(model_config.get("numTasks", NUM_TASKS)),
+            use_attention=bool(model_config.get("useAttention", True)),
+            use_phase_channel=bool(model_config.get("usePhaseChannel", True)),
+            kernel_size=int(model_config.get("kernelSize", 5)),
+        )
+        duration = DurationMixtureNetwork(
+            condition_dim=int(model_config.get("durationConditionDim", DURATION_CONDITION_DIM)),
+            hidden_dim=int(model_config["durationHiddenDim"]),
+            components=int(model_config["durationComponents"]),
+            num_tasks=int(model_config.get("numTasks", NUM_TASKS)),
+            task_embedding_dim=int(model_config.get("durationTaskEmbeddingDim", 16)),
+            num_layers=int(model_config.get("durationLayers", 3)),
+        )
+
     unet.load_state_dict(load_file(root / "diffusion.safetensors", device=str(selected_device)))
     unet.to(selected_device).eval()
     diffusion = GaussianDiffusion1D(unet, steps=int(model_config["diffusionSteps"]))
     diffusion.to(selected_device).eval()
 
-    duration = DurationMixtureNetwork(
-        condition_dim=3,
-        hidden_dim=int(model_config["durationHiddenDim"]),
-        components=int(model_config["durationComponents"]),
-    )
     duration.load_state_dict(load_file(root / "duration.safetensors", device=str(selected_device)))
     duration.to(selected_device).eval()
     coverage = CoverageModel.load(root / "coverage.npz")
@@ -104,4 +133,5 @@ def load_artifact(
         duration_condition_scale=arrays["duration_condition_scale"],
         residual_scale=arrays["residual_scale"],
         device=selected_device,
+        schema_version=schema_version,
     )

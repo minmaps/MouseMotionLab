@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import random
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -28,23 +29,33 @@ from mousemotion.models.diffusion import GaussianDiffusion1D
 from mousemotion.models.duration import DurationMixtureNetwork
 from mousemotion.models.unet1d import ConditionalUNet1D
 from mousemotion.preprocess import PreparedDataset
+from mousemotion.tasks import NUM_TASKS, OPTIONAL_CONTEXT_INDICES, TASK_TYPES
 
 
 @dataclass(frozen=True, slots=True)
 class TrainConfig:
     seed: int = 42
-    epochs: int = 50
-    duration_epochs: int = 100
+    epochs: int = 80
+    duration_epochs: int = 120
     batch_size: int = 32
     learning_rate: float = 2e-4
     duration_learning_rate: float = 1e-3
     weight_decay: float = 1e-4
     diffusion_steps: int = 1_000
     sampling_steps: int = 50
-    channels: tuple[int, int, int] = (64, 128, 256)
+    channels: tuple[int, ...] = (64, 128, 256, 256)
     embedding_dim: int = 256
-    duration_hidden_dim: int = 64
+    use_attention: bool = True
+    use_phase_channel: bool = True
+    kernel_size: int = 5
+    position_loss_weight: float = 0.25
+    velocity_loss_weight: float = 0.15
+    cfg_dropout: float = 0.10
+    context_dropout: float = 0.20
+    guidance_scale: float = 1.5
+    duration_hidden_dim: int = 128
     duration_components: int = 5
+    duration_layers: int = 3
     ema_decay: float = 0.999
     num_workers: int = 0
     device: str = "auto"
@@ -78,6 +89,9 @@ class ExponentialMovingAverage:
         for key, value in self.shadow.items():
             state[key].copy_(value)
 
+    def clone_state(self) -> dict[str, torch.Tensor]:
+        return {key: value.detach().clone() for key, value in self.shadow.items()}
+
 
 def seed_everything(seed: int) -> None:
     random.seed(seed)
@@ -85,6 +99,15 @@ def seed_everything(seed: int) -> None:
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+
+
+def _cosine_lr_multiplier(epoch: int, total_epochs: int, warmup_epochs: int) -> float:
+    if total_epochs <= 1:
+        return 1.0
+    if epoch < warmup_epochs:
+        return float(epoch + 1) / float(max(1, warmup_epochs))
+    progress = float(epoch - warmup_epochs) / float(max(1, total_epochs - warmup_epochs))
+    return 0.08 + 0.92 * 0.5 * (1.0 + math.cos(math.pi * min(1.0, progress)))
 
 
 def _training_geometry(
@@ -124,20 +147,46 @@ def _validation_diffusion_loss(
     diffusion: GaussianDiffusion1D,
     loader: DataLoader[dict[str, torch.Tensor]],
     device: torch.device,
+    seed: int,
 ) -> float | None:
     if len(loader.dataset) == 0:  # type: ignore[arg-type]
         return None
     diffusion.eval()
     losses: list[float] = []
+    eval_generator = torch.Generator(device=device).manual_seed(seed)
     with torch.no_grad():
         for batch in loader:
             loss = diffusion.training_loss(
                 batch["residual"].to(device),
                 batch["condition"].to(device),
                 batch["mask"].to(device),
+                task_id=batch["task_id"].to(device),
+                generator=eval_generator,
+                apply_dropout=False,
             )
             losses.append(float(loss.item()))
     diffusion.train()
+    return float(np.mean(losses)) if losses else None
+
+
+def _validation_duration_loss(
+    duration_model: DurationMixtureNetwork,
+    loader: DataLoader[tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
+    device: torch.device,
+) -> float | None:
+    if len(loader.dataset) == 0:  # type: ignore[arg-type]
+        return None
+    duration_model.eval()
+    losses: list[float] = []
+    with torch.no_grad():
+        for condition, log_duration, task_id in loader:
+            loss = duration_model.negative_log_likelihood(
+                condition.to(device),
+                log_duration.to(device),
+                task_id=task_id.to(device),
+            )
+            losses.append(float(loss.item()))
+    duration_model.train()
     return float(np.mean(losses)) if losses else None
 
 
@@ -155,9 +204,18 @@ def train_pipeline(
     validation_indices = prepared.indices("validation")
     statistics = compute_training_statistics(prepared, train_indices)
 
+    duration_condition_dim = int(prepared.duration_conditions.shape[1])
+    trajectory_condition_dim = int(prepared.conditions.shape[1])
+
     duration_train = DurationDataset(
         prepared,
         train_indices,
+        condition_mean=statistics["duration_condition_mean"],
+        condition_scale=statistics["duration_condition_scale"],
+    )
+    duration_validation = DurationDataset(
+        prepared,
+        validation_indices,
         condition_mean=statistics["duration_condition_mean"],
         condition_scale=statistics["duration_condition_scale"],
     )
@@ -168,29 +226,73 @@ def train_pipeline(
         num_workers=selected.num_workers,
         generator=torch.Generator().manual_seed(selected.seed),
     )
+    duration_val_loader = DataLoader(
+        duration_validation,
+        batch_size=min(selected.batch_size, max(1, len(duration_validation))),
+        shuffle=False,
+        num_workers=selected.num_workers,
+    )
     duration_model = DurationMixtureNetwork(
+        condition_dim=duration_condition_dim,
         hidden_dim=selected.duration_hidden_dim,
         components=selected.duration_components,
+        num_tasks=NUM_TASKS,
+        task_embedding_dim=16,
+        num_layers=selected.duration_layers,
     ).to(device)
     duration_optimizer = AdamW(
         duration_model.parameters(),
         lr=selected.duration_learning_rate,
         weight_decay=selected.weight_decay,
     )
+    duration_warmup = max(1, selected.duration_epochs // 10)
     duration_history: list[float] = []
+    duration_val_history: list[float | None] = []
+    best_duration_val = float("inf")
+    best_duration_state: dict[str, torch.Tensor] | None = None
+    ctx_drop_generator = torch.Generator(device=device).manual_seed(selected.seed + 7)
     duration_model.train()
-    for _ in tqdm(range(selected.duration_epochs), desc="duration", unit="epoch"):
+    for epoch in tqdm(range(selected.duration_epochs), desc="duration", unit="epoch"):
+        lr_mult = _cosine_lr_multiplier(epoch, selected.duration_epochs, duration_warmup)
+        for group in duration_optimizer.param_groups:
+            group["lr"] = selected.duration_learning_rate * lr_mult
         losses: list[float] = []
-        for condition, log_duration in duration_loader:
+        for condition, log_duration, task_id in duration_loader:
+            cond_dev = condition.to(device)
+            log_dur_dev = log_duration.to(device)
+            task_dev = task_id.to(device)
+            if (
+                selected.context_dropout > 0.0
+                and cond_dev.shape[-1] > max(OPTIONAL_CONTEXT_INDICES)
+            ):
+                drop = (
+                    torch.rand((cond_dev.shape[0],), device=device, generator=ctx_drop_generator)
+                    < selected.context_dropout
+                )
+                if drop.any():
+                    cond_dev = cond_dev.clone()
+                    for col in OPTIONAL_CONTEXT_INDICES:
+                        cond_dev[drop, col] = 0.0
+                    task_dev = task_dev.clone()
+                    task_dev[drop] = 0
             duration_optimizer.zero_grad(set_to_none=True)
-            loss = duration_model.negative_log_likelihood(
-                condition.to(device), log_duration.to(device)
-            )
+            loss = duration_model.negative_log_likelihood(cond_dev, log_dur_dev, task_id=task_dev)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(duration_model.parameters(), 5.0)
             duration_optimizer.step()
             losses.append(float(loss.item()))
         duration_history.append(float(np.mean(losses)))
+        val_dur = _validation_duration_loss(duration_model, duration_val_loader, device)
+        duration_val_history.append(val_dur)
+        if val_dur is not None and len(validation_indices) >= 8 and val_dur < best_duration_val:
+            best_duration_val = val_dur
+            best_duration_state = {
+                key: value.detach().cpu().clone()
+                for key, value in duration_model.state_dict().items()
+            }
+
+    if best_duration_state is not None:
+        duration_model.load_state_dict(best_duration_state)
 
     trajectory_train = MouseTrajectoryDataset(
         prepared,
@@ -220,52 +322,96 @@ def train_pipeline(
         num_workers=selected.num_workers,
     )
     unet = ConditionalUNet1D(
+        condition_dim=trajectory_condition_dim,
         channels=selected.channels,
         embedding_dim=selected.embedding_dim,
+        num_tasks=NUM_TASKS,
+        use_attention=selected.use_attention,
+        use_phase_channel=selected.use_phase_channel,
+        kernel_size=selected.kernel_size,
     ).to(device)
-    diffusion = GaussianDiffusion1D(unet, steps=selected.diffusion_steps).to(device)
+    diffusion = GaussianDiffusion1D(
+        unet,
+        steps=selected.diffusion_steps,
+        position_loss_weight=selected.position_loss_weight,
+        velocity_loss_weight=selected.velocity_loss_weight,
+        cfg_dropout=selected.cfg_dropout,
+        context_dropout=selected.context_dropout,
+    ).to(device)
     optimizer = AdamW(
         unet.parameters(), lr=selected.learning_rate, weight_decay=selected.weight_decay
     )
     ema = ExponentialMovingAverage(unet, selected.ema_decay)
+    diffusion_warmup = max(1, selected.epochs // 10)
     history: list[dict[str, float | None]] = []
+    best_val_loss = float("inf")
+    best_ema_state: dict[str, torch.Tensor] | None = None
     diffusion.train()
     for epoch in tqdm(range(selected.epochs), desc="diffusion", unit="epoch"):
-        losses: list[float] = []
+        lr_mult = _cosine_lr_multiplier(epoch, selected.epochs, diffusion_warmup)
+        current_lr = selected.learning_rate * lr_mult
+        for group in optimizer.param_groups:
+            group["lr"] = current_lr
+        losses = []
         for batch in train_loader:
             optimizer.zero_grad(set_to_none=True)
             loss = diffusion.training_loss(
                 batch["residual"].to(device),
                 batch["condition"].to(device),
                 batch["mask"].to(device),
+                task_id=batch["task_id"].to(device),
             )
             loss.backward()
             torch.nn.utils.clip_grad_norm_(unet.parameters(), 1.0)
             optimizer.step()
             ema.update(unet)
             losses.append(float(loss.item()))
-        validation_loss = _validation_diffusion_loss(diffusion, validation_loader, device)
+        validation_loss = _validation_diffusion_loss(
+            diffusion, validation_loader, device, seed=selected.seed + 100
+        )
+        if (
+            validation_loss is not None
+            and len(validation_indices) >= 8
+            and validation_loss < best_val_loss
+        ):
+            best_val_loss = validation_loss
+            best_ema_state = ema.clone_state()
         history.append(
             {
                 "epoch": float(epoch + 1),
                 "trainLoss": float(np.mean(losses)),
                 "validationLoss": validation_loss,
+                "learningRate": float(current_lr),
             }
         )
 
     ema_unet = copy.deepcopy(unet).cpu()
-    ema.copy_to(ema_unet)
+    if best_ema_state is not None:
+        state = ema_unet.state_dict()
+        for key, value in best_ema_state.items():
+            state[key].copy_(value.cpu())
+    else:
+        ema.copy_to(ema_unet)
     duration_model = duration_model.cpu().eval()
+
     train_coverage_features = np.asarray(
-        prepared.duration_conditions[train_indices], dtype=np.float64
+        prepared.duration_conditions[train_indices, :3], dtype=np.float64
     )
     coverage = CoverageModel.fit(train_coverage_features, seed=selected.seed)
     train_distances = np.asarray(prepared.distances_mm[train_indices], dtype=np.float64)
     train_durations = np.asarray(prepared.durations_ms[train_indices], dtype=np.float64)
     training_geometry = _training_geometry(prepared, train_indices)
-    model_version = datetime.now(UTC).strftime("mousemotion-diffusion-v1-%Y%m%dT%H%M%SZ")
+
+    train_task_ids = np.asarray(prepared.task_ids[train_indices], dtype=np.int64)
+    task_counts = {
+        TASK_TYPES[int(task_id)]: int(np.sum(train_task_ids == task_id))
+        for task_id in sorted(set(train_task_ids.tolist()))
+        if 0 <= int(task_id) < len(TASK_TYPES)
+    }
+
+    model_version = datetime.now(UTC).strftime("mousemotion-diffusion-v2-%Y%m%dT%H%M%SZ")
     metadata: dict[str, Any] = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "modelVersion": model_version,
         "createdUtc": datetime.now(UTC).isoformat(),
         "preparedDataset": str(Path(prepared_directory).resolve()),
@@ -273,18 +419,30 @@ def train_pipeline(
         "trainingRows": int(len(train_indices)),
         "validationRows": int(len(validation_indices)),
         "seed": selected.seed,
+        "taskVocabulary": list(TASK_TYPES),
+        "taskCounts": task_counts,
         "model": {
             "channels": list(selected.channels),
             "embeddingDim": selected.embedding_dim,
+            "conditionDim": trajectory_condition_dim,
+            "durationConditionDim": duration_condition_dim,
+            "numTasks": NUM_TASKS,
+            "useAttention": selected.use_attention,
+            "usePhaseChannel": selected.use_phase_channel,
+            "kernelSize": selected.kernel_size,
             "diffusionSteps": selected.diffusion_steps,
             "samplingSteps": selected.sampling_steps,
+            "guidanceScale": selected.guidance_scale,
             "maxLength": int(prepared.metadata["config"]["maxLength"]),
             "canonicalHz": int(prepared.metadata["config"]["canonicalHz"]),
             "durationHiddenDim": selected.duration_hidden_dim,
             "durationComponents": selected.duration_components,
+            "durationLayers": selected.duration_layers,
+            "durationTaskEmbeddingDim": 16,
         },
         "trainConfig": asdict(selected),
         "finalLoss": history[-1] if history else None,
+        "bestValidationLoss": best_val_loss if best_ema_state is not None else None,
         "finalDurationLoss": duration_history[-1] if duration_history else None,
         "coverage": {
             "method": "standardized_knn",
@@ -314,7 +472,15 @@ def train_pipeline(
         metadata=metadata,
     )
     (output / "history.json").write_text(
-        json.dumps({"diffusion": history, "duration": duration_history}, indent=2, sort_keys=True),
+        json.dumps(
+            {
+                "diffusion": history,
+                "duration": duration_history,
+                "durationValidation": duration_val_history,
+            },
+            indent=2,
+            sort_keys=True,
+        ),
         encoding="utf-8",
     )
     return metadata

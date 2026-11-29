@@ -5,17 +5,47 @@ namespace MouseMotionLab.Capture.Services;
 public sealed class FirstPersonLookController
 {
     private const double MaximumPitchDegrees = 85d;
+    private readonly object _gate = new();
+    private double _yawDegrees;
+    private double _pitchDegrees;
 
-    public double YawDegrees { get; private set; }
+    public double YawDegrees
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _yawDegrees;
+            }
+        }
+    }
 
-    public double PitchDegrees { get; private set; }
+    public double PitchDegrees
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _pitchDegrees;
+            }
+        }
+    }
+
+    public (double YawDegrees, double PitchDegrees) GetOrientation()
+    {
+        lock (_gate)
+        {
+            return (_yawDegrees, _pitchDegrees);
+        }
+    }
 
     public Vector3D LookDirection
     {
         get
         {
-            var yaw = DegreesToRadians(YawDegrees);
-            var pitch = DegreesToRadians(PitchDegrees);
+            var (yawDeg, pitchDeg) = GetOrientation();
+            var yaw = DegreesToRadians(yawDeg);
+            var pitch = DegreesToRadians(pitchDeg);
             var horizontal = Math.Cos(pitch);
             var direction = new Vector3D(
                 horizontal * Math.Sin(yaw),
@@ -26,7 +56,42 @@ public sealed class FirstPersonLookController
         }
     }
 
-    public void ApplyRawDelta(int dx, int dy, double degreesPerCount)
+    public static (double YawDegrees, double PitchDegrees) StepOrientation(
+        double yawDegrees,
+        double pitchDegrees,
+        int dx,
+        int dy,
+        double degreesPerCount)
+    {
+        if (!double.IsFinite(yawDegrees) || !double.IsFinite(pitchDegrees))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(yawDegrees),
+                "Camera angles must be finite.");
+        }
+
+        if (!double.IsFinite(degreesPerCount) || degreesPerCount <= 0d)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(degreesPerCount),
+                "Mouse sensitivity must be finite and positive.");
+        }
+
+        var nextYaw = NormalizeYaw(yawDegrees + dx * degreesPerCount);
+        var nextPitch = Math.Clamp(
+            pitchDegrees - dy * degreesPerCount,
+            -MaximumPitchDegrees,
+            MaximumPitchDegrees);
+        return (nextYaw, nextPitch);
+    }
+
+    public void ApplyRawDelta(int dx, int dy, double degreesPerCount) =>
+        _ = ApplyRawDeltaAndGetOrientation(dx, dy, degreesPerCount);
+
+    public (double YawDegrees, double PitchDegrees) ApplyRawDeltaAndGetOrientation(
+        int dx,
+        int dy,
+        double degreesPerCount)
     {
         if (!double.IsFinite(degreesPerCount) || degreesPerCount <= 0d)
         {
@@ -35,11 +100,16 @@ public sealed class FirstPersonLookController
                 "Mouse sensitivity must be finite and positive.");
         }
 
-        YawDegrees = NormalizeYaw(YawDegrees + dx * degreesPerCount);
-        PitchDegrees = Math.Clamp(
-            PitchDegrees - dy * degreesPerCount,
-            -MaximumPitchDegrees,
-            MaximumPitchDegrees);
+        lock (_gate)
+        {
+            (_yawDegrees, _pitchDegrees) = StepOrientation(
+                _yawDegrees,
+                _pitchDegrees,
+                dx,
+                dy,
+                degreesPerCount);
+            return (_yawDegrees, _pitchDegrees);
+        }
     }
 
     public void SetOrientation(double yawDegrees, double pitchDegrees)
@@ -51,8 +121,11 @@ public sealed class FirstPersonLookController
                 "Camera angles must be finite.");
         }
 
-        YawDegrees = NormalizeYaw(yawDegrees);
-        PitchDegrees = Math.Clamp(pitchDegrees, -MaximumPitchDegrees, MaximumPitchDegrees);
+        lock (_gate)
+        {
+            _yawDegrees = NormalizeYaw(yawDegrees);
+            _pitchDegrees = Math.Clamp(pitchDegrees, -MaximumPitchDegrees, MaximumPitchDegrees);
+        }
     }
 
     private static double NormalizeYaw(double yawDegrees)

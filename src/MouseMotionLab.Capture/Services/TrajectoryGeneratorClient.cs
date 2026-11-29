@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using MouseMotionLab.Core.Contracts;
 
@@ -37,18 +38,32 @@ public sealed class TrajectoryGeneratorClient
         startInfo.ArgumentList.Add("mousemotion.cli");
         startInfo.ArgumentList.Add("generate");
         startInfo.ArgumentList.Add("--dx");
-        startInfo.ArgumentList.Add(request.DxCounts.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        startInfo.ArgumentList.Add(request.DxCounts.ToString(CultureInfo.InvariantCulture));
         startInfo.ArgumentList.Add("--dy");
-        startInfo.ArgumentList.Add(request.DyCounts.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        startInfo.ArgumentList.Add(request.DyCounts.ToString(CultureInfo.InvariantCulture));
         startInfo.ArgumentList.Add("--dpi");
-        startInfo.ArgumentList.Add(request.Dpi.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        startInfo.ArgumentList.Add(request.Dpi.ToString(CultureInfo.InvariantCulture));
         startInfo.ArgumentList.Add("--output-hz");
-        startInfo.ArgumentList.Add(request.OutputHz.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        startInfo.ArgumentList.Add(request.OutputHz.ToString(CultureInfo.InvariantCulture));
         startInfo.ArgumentList.Add("--seed");
-        startInfo.ArgumentList.Add(request.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        startInfo.ArgumentList.Add(request.Seed.ToString(CultureInfo.InvariantCulture));
         startInfo.ArgumentList.Add("--mode");
         startInfo.ArgumentList.Add(request.Mode);
         startInfo.ArgumentList.Add("--json-stdout");
+
+        if (!string.IsNullOrWhiteSpace(request.TaskType))
+        {
+            startInfo.ArgumentList.Add("--task-type");
+            startInfo.ArgumentList.Add(request.TaskType);
+        }
+
+        AddOptionalDoubleArg(startInfo, "--target-radius-mm", request.TargetRadiusMm);
+        AddOptionalDoubleArg(startInfo, "--target-vx", request.TargetVelocityXMmPerSec);
+        AddOptionalDoubleArg(startInfo, "--target-vy", request.TargetVelocityYMmPerSec);
+        AddOptionalDoubleArg(startInfo, "--init-vx", request.InitialVelocityXMmPerSec);
+        AddOptionalDoubleArg(startInfo, "--init-vy", request.InitialVelocityYMmPerSec);
+        AddOptionalDoubleArg(startInfo, "--start-pitch", request.StartPitchDeg);
+        AddOptionalDoubleArg(startInfo, "--guidance-scale", request.GuidanceScale);
 
         if (!string.IsNullOrWhiteSpace(artifactPath))
         {
@@ -79,5 +94,14 @@ public sealed class TrajectoryGeneratorClient
         var result = TrajectoryResult.FromJson(output);
         result.ValidateAgainst(request);
         return result;
+    }
+
+    private static void AddOptionalDoubleArg(ProcessStartInfo startInfo, string flag, double? value)
+    {
+        if (value is { } number && double.IsFinite(number))
+        {
+            startInfo.ArgumentList.Add(flag);
+            startInfo.ArgumentList.Add(number.ToString("R", CultureInfo.InvariantCulture));
+        }
     }
 }

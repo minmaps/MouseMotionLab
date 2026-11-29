@@ -1,14 +1,19 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')]
-    [string]$Configuration = 'Release'
+    [string]$Configuration = 'Release',
+    [switch]$SkipPublish
 )
 
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $dotnetExecutable = (Get-Command dotnet -ErrorAction SilentlyContinue).Source
 if (-not $dotnetExecutable) {
-    $dotnetExecutable = 'C:\Program Files\dotnet\dotnet.exe'
+    $candidates = @(
+        'C:\Program Files\dotnet\dotnet.exe',
+        (Join-Path $env:USERPROFILE '.dotnet\dotnet.exe')
+    )
+    $dotnetExecutable = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 }
 $pythonExecutable = Join-Path $repositoryRoot '.venv\Scripts\python.exe'
 $ruffExecutable = Join-Path $repositoryRoot '.venv\Scripts\ruff.exe'
@@ -31,5 +36,8 @@ if ($LASTEXITCODE -ne 0) { throw "ruff a échoué avec le code $LASTEXITCODE." }
 & $pythonExecutable -m pytest (Join-Path $repositoryRoot 'ml\tests') -q
 if ($LASTEXITCODE -ne 0) { throw "pytest a échoué avec le code $LASTEXITCODE." }
 
-Write-Host 'Build et tests terminés.' -ForegroundColor Green
+if (-not $SkipPublish) {
+    & (Join-Path $PSScriptRoot 'publish-exe.ps1') -Configuration $Configuration
+}
 
+Write-Host 'Build, tests et packaging terminés.' -ForegroundColor Green

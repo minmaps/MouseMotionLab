@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from mousemotion.baseline import minimum_jerk_deltas
 from mousemotion.contracts import TrajectoryRequest, TrajectoryResult
 from mousemotion.generation import TrajectoryGenerator
 from mousemotion.preprocess import PreparedDataset
+from mousemotion.tasks import TASK_TYPES
 
 matplotlib.use("Agg")
 from matplotlib import pyplot as plt  # noqa: E402
@@ -28,6 +30,8 @@ FEATURE_NAMES = (
     "jerk_energy",
     "curvature",
     "overshoot",
+    "lateral_deviation",
+    "terminal_speed_ratio",
 )
 
 
@@ -44,6 +48,7 @@ def trajectory_features(
     target_distance = max(float(np.linalg.norm(endpoint)), 1e-9)
     path_ratio = float(step_distance.sum() / target_distance)
     speed = step_distance / seconds
+    peak_speed = max(float(speed.max()), 1e-9)
     cumulative_time = np.cumsum(dt_us)
     peak_speed_phase = float(cumulative_time[int(np.argmax(speed))] / cumulative_time[-1])
     acceleration = np.diff(speed) / np.maximum((seconds[1:] + seconds[:-1]) * 0.5, 1e-9)
@@ -57,8 +62,13 @@ def trajectory_features(
     else:
         curvature = 0.0
     target_direction = endpoint / target_distance
+    lateral_direction = np.asarray([-target_direction[1], target_direction[0]], dtype=np.float64)
     longitudinal = np.cumsum(deltas_mm @ target_direction)
+    lateral = np.cumsum(deltas_mm @ lateral_direction)
     overshoot = float(max(0.0, longitudinal.max() / target_distance - 1.0))
+    lateral_deviation = float(np.max(np.abs(lateral)) / target_distance)
+    tail_count = max(1, len(speed) // 10)
+    terminal_speed_ratio = float(np.mean(speed[-tail_count:]) / peak_speed)
     return np.asarray(
         [
             duration_ms,
@@ -68,6 +78,8 @@ def trajectory_features(
             np.log1p(jerk_energy),
             curvature,
             overshoot,
+            lateral_deviation,
+            terminal_speed_ratio,
         ],
         dtype=np.float64,
     )
@@ -119,6 +131,8 @@ def evaluate_artifact(
     real_features: list[NDArray[np.float64]] = []
     baseline_features: list[NDArray[np.float64]] = []
     diffusion_features: list[NDArray[np.float64]] = []
+    task_names: list[str] = []
+
     for ordinal, source_index_raw in enumerate(indices):
         source_index = int(source_index_raw)
         mask = np.asarray(prepared.masks[source_index], dtype=np.bool_)
@@ -133,8 +147,32 @@ def evaluate_artifact(
 
         dx, dy = map(int, prepared.target_counts[source_index])
         dpi = int(prepared.dpis[source_index])
-        baseline_request = TrajectoryRequest(dx, dy, dpi, 1_000, seed + ordinal, "baseline")
-        diffusion_request = TrajectoryRequest(dx, dy, dpi, 1_000, seed + ordinal, "diffusion")
+        task_id = int(prepared.task_ids[source_index])
+        task_name = TASK_TYPES[task_id] if 0 <= task_id < len(TASK_TYPES) else "free_flick"
+        task_names.append(task_name)
+        radius_mm_val = float(prepared.target_radius_mm[source_index])
+        target_radius_mm = radius_mm_val if radius_mm_val > 0.0 else None
+
+        baseline_request = TrajectoryRequest(
+            dx,
+            dy,
+            dpi,
+            1_000,
+            seed + ordinal,
+            "baseline",
+            task_type=task_name,
+            target_radius_mm=target_radius_mm,
+        )
+        diffusion_request = TrajectoryRequest(
+            dx,
+            dy,
+            dpi,
+            1_000,
+            seed + ordinal,
+            "diffusion",
+            task_type=task_name,
+            target_radius_mm=target_radius_mm,
+        )
         baseline_features.append(result_features(generator.generate(baseline_request), dpi))
         diffusion_features.append(result_features(generator.generate(diffusion_request), dpi))
 
@@ -154,6 +192,31 @@ def evaluate_artifact(
     diffusion_auc = _classifier_auc(real, diffusion, seed)
     baseline_auc_json = baseline_auc if np.isfinite(baseline_auc) else None
     diffusion_auc_json = diffusion_auc if np.isfinite(diffusion_auc) else None
+
+    by_task_indices: dict[str, list[int]] = defaultdict(list)
+    for row_idx, task_name in enumerate(task_names):
+        by_task_indices[task_name].append(row_idx)
+    by_task_report: dict[str, Any] = {}
+    for task_name, rows in sorted(by_task_indices.items()):
+        if len(rows) < 2:
+            continue
+        sub_real = real[rows]
+        sub_base = baseline[rows]
+        sub_diff = diffusion[rows]
+        sub_base_w = {
+            name: float(wasserstein_distance(sub_real[:, i], sub_base[:, i]))
+            for i, name in enumerate(FEATURE_NAMES)
+        }
+        sub_diff_w = {
+            name: float(wasserstein_distance(sub_real[:, i], sub_diff[:, i]))
+            for i, name in enumerate(FEATURE_NAMES)
+        }
+        by_task_report[task_name] = {
+            "samples": len(rows),
+            "diffusionWins": sum(sub_diff_w[n] < sub_base_w[n] for n in FEATURE_NAMES),
+            "wasserstein": {"baseline": sub_base_w, "diffusion": sub_diff_w},
+        }
+
     output = Path(output_directory)
     output.mkdir(parents=True, exist_ok=True)
     for index, name in enumerate(FEATURE_NAMES):
@@ -168,7 +231,7 @@ def evaluate_artifact(
         plt.close(figure)
 
     report: dict[str, Any] = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "split": split_used,
         "samples": int(len(indices)),
         "features": list(FEATURE_NAMES),
@@ -176,6 +239,7 @@ def evaluate_artifact(
             "baseline": baseline_distances,
             "diffusion": diffusion_distances,
         },
+        "byTask": by_task_report,
         "diffusionWins": wins,
         "majorityImproved": wins > len(FEATURE_NAMES) // 2,
         "classifierAuc": {

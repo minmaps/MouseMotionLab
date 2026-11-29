@@ -9,6 +9,7 @@ from mousemotion.contracts import TrajectoryRequest
 from mousemotion.evaluation import evaluate_artifact
 from mousemotion.generation import TrajectoryGenerator
 from mousemotion.preprocess import PreprocessConfig, prepare_database
+from mousemotion.tasks import TASK_TYPES
 from mousemotion.training import TrainConfig, train_pipeline
 
 
@@ -24,14 +25,24 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--min-duration-ms", type=float, default=20.0)
     prepare.add_argument("--max-duration-ms", type=float, default=1_000.0)
     prepare.add_argument("--min-distance-mm", type=float, default=0.5)
+    prepare.add_argument(
+        "--include-misses",
+        action="store_true",
+        help="Include missed exercise target clicks (excluded by default).",
+    )
 
     train = subcommands.add_parser("train", help="Train duration and diffusion models")
     train.add_argument("--prepared", required=True, type=Path)
     train.add_argument("--artifact", required=True, type=Path)
     train.add_argument("--seed", type=int, default=42)
-    train.add_argument("--epochs", type=int, default=50)
-    train.add_argument("--duration-epochs", type=int, default=100)
+    train.add_argument("--epochs", type=int, default=80)
+    train.add_argument("--duration-epochs", type=int, default=120)
     train.add_argument("--batch-size", type=int, default=32)
+    train.add_argument("--channels", default="64,128,256,256")
+    train.add_argument("--no-attention", action="store_true")
+    train.add_argument("--position-loss-weight", type=float, default=0.25)
+    train.add_argument("--velocity-loss-weight", type=float, default=0.15)
+    train.add_argument("--guidance-scale", type=float, default=1.5)
     train.add_argument("--device", default="auto")
 
     generate = subcommands.add_parser("generate", help="Generate one trajectory")
@@ -41,6 +52,14 @@ def build_parser() -> argparse.ArgumentParser:
     generate.add_argument("--output-hz", type=int, default=1_000)
     generate.add_argument("--seed", type=int, default=0)
     generate.add_argument("--mode", choices=("baseline", "diffusion"), default="diffusion")
+    generate.add_argument("--task-type", choices=TASK_TYPES, default=None)
+    generate.add_argument("--target-radius-mm", type=float, default=None)
+    generate.add_argument("--target-vx", type=float, default=None)
+    generate.add_argument("--target-vy", type=float, default=None)
+    generate.add_argument("--init-vx", type=float, default=None)
+    generate.add_argument("--init-vy", type=float, default=None)
+    generate.add_argument("--start-pitch", type=float, default=None)
+    generate.add_argument("--guidance-scale", type=float, default=None)
     generate.add_argument("--artifact", type=Path)
     generate.add_argument("--device", default="auto")
     generate.add_argument("--output", type=Path)
@@ -67,11 +86,15 @@ def run(arguments: argparse.Namespace) -> int:
                 max_duration_ms=arguments.max_duration_ms,
                 min_distance_mm=arguments.min_distance_mm,
                 split_seed=arguments.seed,
+                include_misses=arguments.include_misses,
             ),
         )
         print(json.dumps(metadata, indent=2, sort_keys=True))
         return 0
     if arguments.command == "train":
+        channels = tuple(
+            int(item.strip()) for item in arguments.channels.split(",") if item.strip()
+        )
         metadata = train_pipeline(
             arguments.prepared,
             arguments.artifact,
@@ -80,6 +103,11 @@ def run(arguments: argparse.Namespace) -> int:
                 epochs=arguments.epochs,
                 duration_epochs=arguments.duration_epochs,
                 batch_size=arguments.batch_size,
+                channels=channels,
+                use_attention=not arguments.no_attention,
+                position_loss_weight=arguments.position_loss_weight,
+                velocity_loss_weight=arguments.velocity_loss_weight,
+                guidance_scale=arguments.guidance_scale,
                 device=arguments.device,
             ),
         )
@@ -93,6 +121,14 @@ def run(arguments: argparse.Namespace) -> int:
             output_hz=arguments.output_hz,
             seed=arguments.seed,
             mode=arguments.mode,
+            task_type=arguments.task_type,
+            target_radius_mm=arguments.target_radius_mm,
+            target_vel_x_mm_s=arguments.target_vx,
+            target_vel_y_mm_s=arguments.target_vy,
+            initial_vel_x_mm_s=arguments.init_vx,
+            initial_vel_y_mm_s=arguments.init_vy,
+            start_pitch_deg=arguments.start_pitch,
+            guidance_scale=arguments.guidance_scale,
         )
         generator = TrajectoryGenerator(arguments.artifact, device=arguments.device)
         result = generator.generate(request)

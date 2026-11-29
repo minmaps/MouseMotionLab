@@ -2,6 +2,46 @@ using System.Collections.ObjectModel;
 
 namespace MouseMotionLab.Core.Domain;
 
+public static class TrainingTaskTypes
+{
+    public const string FreeFlick = "free_flick";
+    public const string StaticGridshot = "static_gridshot";
+    public const string StaticSixshot = "static_sixshot";
+    public const string MicroAdjust = "micro_adjust";
+    public const string DynamicStrafe = "dynamic_strafe";
+    public const string TargetSwitch = "target_switch";
+    public const string CoverageDrill = "coverage_drill";
+
+    public static IReadOnlyList<string> All { get; } =
+    [
+        FreeFlick,
+        StaticGridshot,
+        StaticSixshot,
+        MicroAdjust,
+        DynamicStrafe,
+        TargetSwitch,
+        CoverageDrill
+    ];
+
+    public static bool IsValid(string? taskType) =>
+        !string.IsNullOrWhiteSpace(taskType) &&
+        All.Contains(taskType, StringComparer.Ordinal);
+
+    public static string Normalize(string? taskType) =>
+        IsValid(taskType) ? taskType! : FreeFlick;
+
+    public static string DisplayName(string? taskType) => Normalize(taskType) switch
+    {
+        StaticGridshot => "Gridshot (vitesse)",
+        StaticSixshot => "Sixshot (précision)",
+        MicroAdjust => "Micro-ajustements",
+        DynamicStrafe => "Cibles mobiles",
+        TargetSwitch => "Target Switching 3D",
+        CoverageDrill => "Drill couverture adaptatif",
+        _ => "Flick libre"
+    };
+}
+
 public enum CaptureLifecycle
 {
     Idle,
@@ -106,6 +146,27 @@ public sealed record TrialMetrics(
     double MaximumIntervalMicroseconds,
     int PauseCount);
 
+public sealed record TrialTaskContext(
+    string TaskType = TrainingTaskTypes.FreeFlick,
+    Guid? ExerciseRunId = null,
+    int ChainIndex = 0,
+    bool? TargetHit = null,
+    double? TargetRadiusDeg = null,
+    double? TargetDistanceWorld = null,
+    double? TargetAngularErrorDeg = null,
+    double? TargetIdealDxCounts = null,
+    double? TargetIdealDyCounts = null,
+    double? TargetVelocityXDegPerSec = null,
+    double? TargetVelocityYDegPerSec = null,
+    double? InitialVelocityXMmPerSec = null,
+    double? InitialVelocityYMmPerSec = null,
+    double? StartYawDeg = null,
+    double? StartPitchDeg = null,
+    double? ReactionTimeMs = null)
+{
+    public static TrialTaskContext FreeFlick { get; } = new();
+}
+
 public sealed record TrialCapture(
     Guid Id,
     Guid SessionId,
@@ -117,8 +178,11 @@ public sealed record TrialCapture(
     string? RejectionReason,
     TrialMetrics Metrics,
     IReadOnlyList<RawMouseEvent> Events,
-    DateTimeOffset CreatedUtc)
+    DateTimeOffset CreatedUtc,
+    TrialTaskContext? TaskContext = null)
 {
+    public TrialTaskContext EffectiveTaskContext => TaskContext ?? TrialTaskContext.FreeFlick;
+
     public static TrialCapture Create(
         Guid id,
         Guid sessionId,
@@ -130,7 +194,8 @@ public sealed record TrialCapture(
         string? rejectionReason,
         IReadOnlyList<RawMouseEvent> events,
         long qpcFrequency,
-        DateTimeOffset? createdUtc = null)
+        DateTimeOffset? createdUtc = null,
+        TrialTaskContext? taskContext = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(qpcFrequency);
 
@@ -168,6 +233,15 @@ public sealed record TrialCapture(
             maximumIntervalUs,
             pauseCount);
 
+        var reactionTimeMs = Math.Max(0d, (firstMotionQpc - armedQpc) * 1_000d / qpcFrequency);
+        var resolvedContext = taskContext is null
+            ? TrialTaskContext.FreeFlick with { ReactionTimeMs = reactionTimeMs }
+            : taskContext with
+            {
+                TaskType = TrainingTaskTypes.Normalize(taskContext.TaskType),
+                ReactionTimeMs = taskContext.ReactionTimeMs ?? reactionTimeMs
+            };
+
         return new TrialCapture(
             id,
             sessionId,
@@ -179,7 +253,8 @@ public sealed record TrialCapture(
             rejectionReason,
             metrics,
             eventCopy,
-            createdUtc ?? DateTimeOffset.UtcNow);
+            createdUtc ?? DateTimeOffset.UtcNow,
+            resolvedContext);
     }
 }
 
@@ -190,3 +265,8 @@ public sealed record CaptureSnapshot(
     IReadOnlyList<RawMouseEvent> Events,
     bool Overflowed);
 
+public sealed record DatasetTaskSummary(
+    int TotalAccepted,
+    int HitTrials,
+    int MissedTrials,
+    IReadOnlyDictionary<string, int> AcceptedByTask);

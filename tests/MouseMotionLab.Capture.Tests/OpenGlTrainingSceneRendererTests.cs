@@ -40,4 +40,78 @@ public sealed class OpenGlTrainingSceneRendererTests
 
         Assert.True(MathF.Abs(wideClip.X / wideClip.W) < MathF.Abs(squareClip.X / squareClip.W));
     }
+
+    [Fact]
+    public void BuildTrajectoryDirections_AnchorsStartIn3DSpaceAndEndsOnCrosshair()
+    {
+        const double startYaw = 15d;
+        const double startPitch = -5d;
+        const double degreesPerCount = 0.04d;
+        (int Dx, int Dy)[] deltas =
+        [
+            (120, -40),
+            (0, 0),
+            (180, -60),
+            (100, -25)
+        ];
+
+        var controller = new FirstPersonLookController();
+        controller.SetOrientation(startYaw, startPitch);
+        foreach (var (dx, dy) in deltas)
+        {
+            controller.ApplyRawDelta(dx, dy, degreesPerCount);
+        }
+
+        var (endYaw, endPitch) = controller.GetOrientation();
+        var directions = OpenGlTrainingSceneRenderer.BuildTrajectoryDirections(
+            startYaw,
+            startPitch,
+            deltas,
+            degreesPerCount);
+
+        Assert.Equal(4, directions.Count); // start + 3 non-zero movement packets
+        var eye = new Vector3(0f, 1.7f, 0f);
+        var viewProjection = OpenGlTrainingSceneRenderer.CreateViewProjection(1920, 1080, endYaw, endPitch);
+
+        // End of the drawn trajectory must project right onto the crosshair (viewport center).
+        var endWorld = eye + directions[^1] * OpenGlTrainingSceneRenderer.TrajectoryWorldRadius;
+        Assert.True(OpenGlTrainingSceneRenderer.TryProjectWorldPoint(
+            endWorld,
+            in viewProjection,
+            1920,
+            1080,
+            out var endPx));
+        Assert.InRange(endPx.X, 959.5f, 960.5f);
+        Assert.InRange(endPx.Y, 539.5f, 540.5f);
+
+        // Start of the drawn trajectory stays anchored in 3D space (to the left & below the crosshair
+        // after flicking right & up).
+        var startWorld = eye + directions[0] * OpenGlTrainingSceneRenderer.TrajectoryWorldRadius;
+        Assert.True(OpenGlTrainingSceneRenderer.TryProjectWorldPoint(
+            startWorld,
+            in viewProjection,
+            1920,
+            1080,
+            out var startPx));
+        Assert.True(startPx.X < 960f - 100f);
+        Assert.True(startPx.Y > 540f + 40f);
+    }
+
+    [Fact]
+    public void TryProjectWorldPoint_ReturnsFalseWhenPointIsBehindCamera()
+    {
+        var eye = new Vector3(0f, 1.7f, 0f);
+        var viewProjection = OpenGlTrainingSceneRenderer.CreateViewProjection(1920, 1080, 0d, 0d);
+        var behindDir = OpenGlTrainingSceneRenderer.CreateCameraDirection(180d, 0d);
+        var behindWorld = eye + behindDir * OpenGlTrainingSceneRenderer.TrajectoryWorldRadius;
+
+        var visible = OpenGlTrainingSceneRenderer.TryProjectWorldPoint(
+            behindWorld,
+            in viewProjection,
+            1920,
+            1080,
+            out _);
+
+        Assert.False(visible);
+    }
 }

@@ -1,17 +1,19 @@
 {
+  "bestValidationLoss": 0.2036104965955019,
   "coverage": {
     "method": "standardized_knn",
     "neighbors": 5,
-    "referenceCount": 942,
-    "threshold": 0.9064936572938522
+    "referenceCount": 1173,
+    "threshold": 0.735223759035326
   },
-  "createdUtc": "2026-10-13T17:48:47.694141+00:00",
-  "datasetSha256": "f374c74241f46fe4564678f23ccfa75f12a8ee1a94d5e969aa6fd717b9d2e077",
-  "finalDurationLoss": 0.18689784691747974,
+  "createdUtc": "2026-11-25T13:51:21.030326+00:00",
+  "datasetSha256": "19c0fc9ec544586820fa31e50cc79b68f11295738ecdd87131f0ab4a48bebf68",
+  "finalDurationLoss": 0.023978492043711042,
   "finalLoss": {
     "epoch": 500.0,
-    "trainLoss": 0.13928566077503107,
-    "validationLoss": 0.2906891405582428
+    "learningRate": 1.6002241975103685e-05,
+    "trainLoss": 0.13071402122040052,
+    "validationLoss": 0.23525471133845194
   },
   "model": {
     "canonicalHz": 1000,
@@ -20,37 +22,69 @@
       128,
       256
     ],
+    "conditionDim": 14,
     "diffusionSteps": 1000,
     "durationComponents": 5,
-    "durationHiddenDim": 64,
+    "durationConditionDim": 13,
+    "durationHiddenDim": 128,
+    "durationLayers": 3,
+    "durationTaskEmbeddingDim": 16,
     "embeddingDim": 256,
+    "guidanceScale": 1.5,
+    "kernelSize": 5,
     "maxLength": 1024,
-    "samplingSteps": 50
+    "numTasks": 8,
+    "samplingSteps": 50,
+    "useAttention": true,
+    "usePhaseChannel": true
   },
-  "modelVersion": "mousemotion-diffusion-v1-20261013T174847Z",
-  "preparedDataset": "/content/mousemotion-20261013T172953633942Z/prepared",
-  "schemaVersion": 1,
+  "modelVersion": "mousemotion-diffusion-v2-20261125T135121Z",
+  "preparedDataset": "/content/mousemotion-20261125T132419730421Z/prepared",
+  "schemaVersion": 2,
   "seed": 42,
+  "taskCounts": {
+    "free_flick": 866,
+    "static_gridshot": 307
+  },
+  "taskVocabulary": [
+    "unknown",
+    "free_flick",
+    "static_gridshot",
+    "static_sixshot",
+    "micro_adjust",
+    "dynamic_strafe",
+    "target_switch",
+    "coverage_drill"
+  ],
   "trainConfig": {
     "batch_size": 16,
+    "cfg_dropout": 0.1,
     "channels": [
       64,
       128,
       256
     ],
+    "context_dropout": 0.2,
     "device": "cuda",
     "diffusion_steps": 1000,
     "duration_components": 5,
     "duration_epochs": 150,
-    "duration_hidden_dim": 64,
+    "duration_hidden_dim": 128,
+    "duration_layers": 3,
     "duration_learning_rate": 0.001,
     "ema_decay": 0.999,
     "embedding_dim": 256,
     "epochs": 500,
+    "guidance_scale": 1.5,
+    "kernel_size": 5,
     "learning_rate": 0.0002,
     "num_workers": 0,
+    "position_loss_weight": 0.25,
     "sampling_steps": 50,
     "seed": 42,
+    "use_attention": true,
+    "use_phase_channel": true,
+    "velocity_loss_weight": 0.15,
     "weight_decay": 0.0001
   },
   "trainingDomain": {
@@ -64,15 +98,15 @@
     }
   },
   "trainingGeometry": {
-    "backtrackFractionP95": 0.004526851925638323,
-    "lateralFractionMedian": 0.020686667808433867,
-    "lateralFractionP95": 0.08163227019369967,
-    "overshootFractionP95": 0.030170672698192687,
-    "pathRatioMedian": 1.015646590692699,
-    "pathRatioP95": 1.1384439579562462
+    "backtrackFractionP95": 0.01330690671517697,
+    "lateralFractionMedian": 0.026657705137040466,
+    "lateralFractionP95": 0.16279443023086043,
+    "overshootFractionP95": 0.05305719061685123,
+    "pathRatioMedian": 1.0255983546880567,
+    "pathRatioP95": 1.3135562816832942
   },
-  "trainingRows": 942,
-  "validationRows": 1,
+  "trainingRows": 1173,
+  "validationRows": 210,
   "warnings": [
     "fewer_than_2000_trials"
   ]

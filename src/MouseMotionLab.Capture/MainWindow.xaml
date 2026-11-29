@@ -1,278 +1,995 @@
 <Window x:Class="MouseMotionLab.Capture.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:glWpfControl="clr-namespace:OpenTK.Wpf;assembly=GLWpfControl"
+        xmlns:controls="clr-namespace:MouseMotionLab.Capture.Controls"
         Title="MouseMotionLab"
-        Width="1440"
-        Height="900"
+        Icon="Assets/MouseMotionLab.ico"
+        Width="1520"
+        Height="920"
         MinWidth="1180"
         MinHeight="720"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="SingleBorderWindow"
+        ResizeMode="CanResize"
         Background="{StaticResource WindowBrush}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
         PreviewKeyDown="Window_PreviewKeyDown"
-        PreviewMouseDown="Window_PreviewMouseDown">
-    <Grid x:Name="RootLayout" Margin="18">
+        PreviewMouseDown="Window_PreviewMouseDown"
+        StateChanged="Window_StateChanged"
+        SourceInitialized="Window_SourceInitialized">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="42"
+                      CornerRadius="0"
+                      GlassFrameThickness="0"
+                      ResizeBorderThickness="6"
+                      UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+
+    <Grid x:Name="OuterChromeContainer" Background="{StaticResource WindowBrush}">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
+            <RowDefinition x:Name="TitleBarRow" Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition x:Name="FooterRow" Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Border x:Name="HeaderPanel" Grid.Row="0" Background="{StaticResource PanelBrush}" CornerRadius="10" Padding="14" Margin="0,0,0,14">
+        <!-- Row 0: Custom Studio Title Bar -->
+        <Border x:Name="TitleBarPanel"
+                Grid.Row="0"
+                Height="42"
+                Background="{StaticResource ChromeBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,0,0,1">
             <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="2.5*" />
-                    <ColumnDefinition Width="0.7*" />
-                    <ColumnDefinition Width="0.7*" />
-                    <ColumnDefinition Width="0.8*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                    <Label Content="Interface souris Raw Input" />
-                    <DockPanel>
-                        <Button DockPanel.Dock="Right" Content="↻" Click="RefreshDevices_Click" Margin="8,0,0,0" />
-                        <ComboBox x:Name="DeviceComboBox" DisplayMemberPath="DisplayName" />
-                    </DockPanel>
+                <!-- Left: Brand Identity -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,12,0">
+                    <Border Width="24" Height="24" CornerRadius="6" Background="#112233" BorderBrush="{StaticResource AccentBorderBrush}" BorderThickness="1" Margin="0,0,10,0">
+                        <Grid>
+                            <Path Data="M 4 15 C 6 9, 10 8, 12 12" Stroke="{StaticResource AmberBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stretch="None" />
+                            <Ellipse Width="10" Height="10" Stroke="{StaticResource AccentBrush}" StrokeThickness="1.3" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Ellipse Width="3.5" Height="3.5" Fill="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+                    <TextBlock Text="MouseMotionLab"
+                               FontFamily="{StaticResource DisplayFontFamily}"
+                               FontSize="13.5"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+                    <Border Background="{StaticResource AccentSoftBrush}"
+                            BorderBrush="{StaticResource AccentBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="6,1.5"
+                            Margin="10,0,0,0"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="RAW INPUT · OPENGL 4.1"
+                                   FontFamily="{StaticResource MonoFontFamily}"
+                                   FontSize="9.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource AccentBrush}" />
+                    </Border>
                 </StackPanel>
-                <StackPanel Grid.Column="1" Margin="0,0,12,0">
-                    <Label Content="DPI déclaré" />
-                    <TextBox x:Name="DpiTextBox" Text="800" />
+
+                <!-- Center: Active Hardware Quick Pill (click jumps to Matériel tab) -->
+                <Button x:Name="HeaderHardwareButton"
+                        Grid.Column="1"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        WindowChrome.IsHitTestVisibleInChrome="True"
+                        Style="{StaticResource GhostButtonStyle}"
+                        Padding="10,4"
+                        ToolTip="Cliquer pour configurer la souris, le DPI, le polling et les raccourcis"
+                        Click="HeaderHardware_Click">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Path Width="13" Height="13" Stretch="Uniform" Data="{StaticResource IconMouse}"
+                              Stroke="{StaticResource AccentBrush}" StrokeThickness="1.4" Margin="0,0,7,0" VerticalAlignment="Center" />
+                        <TextBlock x:Name="HeaderDeviceText"
+                                   Text="Détection souris…"
+                                   FontSize="12"
+                                   FontWeight="Medium"
+                                   Foreground="{StaticResource TextBrush}"
+                                   MaxWidth="260"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                        <Border Width="3" Height="3" CornerRadius="2" Background="{StaticResource MutedTextBrush}" Margin="8,0" VerticalAlignment="Center" />
+                        <TextBlock x:Name="HeaderSensorText"
+                                   Text="800 DPI · 1000 Hz"
+                                   FontFamily="{StaticResource MonoFontFamily}"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource SecondaryTextBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <!-- Right: Fullscreen shortcut & Native Window Controls -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="TitleFullScreenButton"
+                            Style="{StaticResource GhostButtonStyle}"
+                            WindowChrome.IsHitTestVisibleInChrome="True"
+                            Padding="8,5"
+                            Margin="0,0,6,0"
+                            ToolTip="Plein écran (F11)"
+                            Click="FullScreen_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Width="12" Height="12" Stretch="Uniform" Data="{StaticResource IconFullscreen}"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,6,0" />
+                            <TextBlock Text="F11" FontFamily="{StaticResource MonoFontFamily}" FontSize="11" />
+                        </StackPanel>
+                    </Button>
+
+                    <Border Width="1" Height="18" Background="{StaticResource BorderSubtleBrush}" Margin="2,0,4,0" VerticalAlignment="Center" />
+
+                    <Button Style="{StaticResource CaptionButtonStyle}" ToolTip="Réduire" Click="Minimize_Click">
+                        <Path Width="10" Height="10" Stretch="Uniform" Data="{StaticResource IconMinimize}"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.2" />
+                    </Button>
+                    <Button x:Name="MaximizeRestoreButton" Style="{StaticResource CaptionButtonStyle}" ToolTip="Agrandir" Click="MaximizeRestore_Click">
+                        <Path x:Name="MaximizeGlyphPath" Width="10" Height="10" Stretch="Uniform" Data="{StaticResource IconMaximize}"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.2" />
+                    </Button>
+                    <Button Style="{StaticResource CaptionCloseButtonStyle}" ToolTip="Fermer" Click="CloseWindow_Click">
+                        <Path Width="10" Height="10" Stretch="Uniform" Data="{StaticResource IconClose}"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" />
+                    </Button>
                 </StackPanel>
-                <StackPanel Grid.Column="2" Margin="0,0,12,0">
-                    <Label Content="Polling nominal" />
-                    <ComboBox x:Name="PollingComboBox" SelectedIndex="3">
-                        <ComboBoxItem Content="125" />
-                        <ComboBoxItem Content="250" />
-                        <ComboBoxItem Content="500" />
-                        <ComboBoxItem Content="1000" />
-                        <ComboBoxItem Content="2000" />
-                        <ComboBoxItem Content="4000" />
-                        <ComboBoxItem Content="8000" />
-                    </ComboBox>
-                </StackPanel>
-                <StackPanel Grid.Column="3" Margin="0,0,12,0">
-                    <Label Content="Sensibilité 3D (°/mm)" />
-                    <TextBox x:Name="DisplayScaleTextBox" Text="1.25" />
-                </StackPanel>
-                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Bottom">
-                    <Button x:Name="ArmButton" Content="Armer  [Espace]" Background="#176F61" Click="Arm_Click" />
-                    <Button x:Name="CancelButton" Content="Annuler  [Échap]" Click="Cancel_Click" />
-                    <Button x:Name="ExcludeButton" Content="Exclure le dernier  [⌫]" Click="Exclude_Click" />
-                </StackPanel>
-                <WrapPanel Grid.Row="1" Grid.ColumnSpan="5" Margin="0,12,0,0">
-                    <TextBlock Text="Raccourci pour armer" VerticalAlignment="Center" Margin="0,0,12,0" />
-                    <Button x:Name="ArmingShortcutButton" Content="Espace" MinWidth="160"
-                            IsEnabled="False" Click="ArmingShortcut_Click"
-                            LostKeyboardFocus="ArmingShortcut_LostKeyboardFocus" />
-                    <Button x:Name="ResetArmingShortcutButton" Content="Réinitialiser"
-                            IsEnabled="False" Click="ResetArmingShortcut_Click" />
-                    <TextBlock x:Name="ArmingShortcutHintText"
-                               Text="Clique puis appuie sur une touche ou un bouton de souris · Ctrl, Alt et Maj possibles"
-                               Foreground="{StaticResource MutedTextBrush}" VerticalAlignment="Center"
-                               Margin="8,0,0,0" />
-                </WrapPanel>
             </Grid>
         </Border>
 
-        <Grid x:Name="MainContentGrid" Grid.Row="1">
+        <!-- Row 1: Main Workspace -->
+        <Grid x:Name="RootLayout" Grid.Row="1" Margin="14,12,14,10">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="CaptureColumn" Width="3*" />
-                <ColumnDefinition x:Name="SidebarColumn" Width="1.15*" />
+                <ColumnDefinition x:Name="CaptureColumn" Width="*" />
+                <ColumnDefinition x:Name="SidebarColumn" Width="408" />
             </Grid.ColumnDefinitions>
 
-            <Border x:Name="CapturePanel" Grid.Column="0" Background="#060B12" BorderBrush="#26384D" BorderThickness="1" CornerRadius="10" Margin="0,0,14,0" ClipToBounds="True">
+            <!-- Left Column: Unobstructed Native OpenGL 3D Arena + Tactical HUD & Action Dock -->
+            <Border x:Name="CapturePanel"
+                    Grid.Column="0"
+                    Focusable="True"
+                    FocusVisualStyle="{x:Null}"
+                    Background="#060A10"
+                    BorderBrush="{StaticResource BorderDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Margin="0,0,14,0"
+                    ClipToBounds="True">
                 <Grid>
-                    <glWpfControl:GLWpfControl x:Name="GameViewport"
-                                               ClipToBounds="True"
-                                               Focusable="True"
-                                               Render="GameViewport_OnRender"
-                                               PreviewMouseDown="GameViewport_PreviewMouseDown" />
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                    <Border IsHitTestVisible="False"
-                            Background="#06000000"
-                            BorderBrush="#182C40"
-                            BorderThickness="0,0,0,1" />
+                    <!-- Viewport Row 0: Tactical Top HUD Strip (zero overlap with OpenGL HWND) -->
+                    <Border Grid.Row="0"
+                            Background="#0C121D"
+                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                            BorderThickness="0,0,0,1"
+                            Padding="14,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                    <Canvas x:Name="TrajectoryOverlay"
-                            IsHitTestVisible="False"
-                            ClipToBounds="True">
-                        <Polyline x:Name="TrajectoryLine"
-                                  Stroke="#F04ED6B2"
-                                  StrokeThickness="2.5"
-                                  StrokeLineJoin="Round" />
-                        <Ellipse x:Name="TrajectoryStartMarker"
-                                 Width="7"
-                                 Height="7"
-                                 Fill="#EAF4FF"
-                                 Stroke="#4ED6B2"
-                                 StrokeThickness="1"
-                                 Visibility="Collapsed" />
-                        <Ellipse x:Name="EndpointMarker"
-                                 Width="13"
-                                 Height="13"
-                                 Fill="#40231B0E"
-                                 Stroke="#FFCE73"
-                                 StrokeThickness="2"
-                                 Visibility="Collapsed" />
-                    </Canvas>
+                            <!-- Status Dot + State Title + SubHint -->
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse x:Name="StateIndicatorDot"
+                                             Width="8"
+                                             Height="8"
+                                             Fill="{StaticResource MutedTextBrush}"
+                                             Margin="0,0,8,0"
+                                             VerticalAlignment="Center" />
+                                    <TextBlock x:Name="CaptureStateText"
+                                               Text="Initialisation…"
+                                               FontFamily="{StaticResource DisplayFontFamily}"
+                                               FontSize="13.5"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock x:Name="CaptureSubHintText"
+                                           Text="OpenGL 4.1 natif · Raw Input pilote la caméra."
+                                           Foreground="{StaticResource MutedTextBrush}"
+                                           FontSize="11.5"
+                                           Margin="16,2,0,0"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
 
-                    <Grid x:Name="CrosshairOverlay"
-                          Width="46"
-                          Height="46"
-                          HorizontalAlignment="Center"
-                          VerticalAlignment="Center"
-                          IsHitTestVisible="False">
-                        <Ellipse x:Name="CrosshairRing"
-                                 Width="12"
-                                 Height="12"
-                                 Stroke="#EAF4FF"
-                                 StrokeThickness="1.5"
-                                 HorizontalAlignment="Center"
-                                 VerticalAlignment="Center" />
-                        <Rectangle Width="2" Height="10" Fill="#EAF4FF" HorizontalAlignment="Center" VerticalAlignment="Top" />
-                        <Rectangle Width="2" Height="10" Fill="#EAF4FF" HorizontalAlignment="Center" VerticalAlignment="Bottom" />
-                        <Rectangle Width="10" Height="2" Fill="#EAF4FF" HorizontalAlignment="Left" VerticalAlignment="Center" />
-                        <Rectangle Width="10" Height="2" Fill="#EAF4FF" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                        <Ellipse Width="3" Height="3" Fill="#4ED6B2" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Grid>
+                            <!-- Live Exercise Scoreboard Pill -->
+                            <Border x:Name="ExerciseHudPanel"
+                                    Grid.Column="1"
+                                    Background="#101A28"
+                                    BorderBrush="{StaticResource AccentBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="12,5"
+                                    Margin="12,0"
+                                    VerticalAlignment="Center"
+                                    Visibility="Collapsed">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <TextBlock x:Name="HudModeText" Text="Gridshot" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                                        <Border Width="1" Height="12" Background="{StaticResource BorderDefaultBrush}" Margin="9,0" />
+                                        <TextBlock x:Name="HudTimerText" Text="00:00" FontFamily="{StaticResource MonoFontFamily}" FontWeight="Bold" FontSize="13.5" VerticalAlignment="Center" />
+                                        <Border Width="1" Height="12" Background="{StaticResource BorderDefaultBrush}" Margin="9,0" />
+                                        <TextBlock x:Name="HudScoreText" Text="0 hits · 0%" FontFamily="{StaticResource MonoFontFamily}" FontSize="12" VerticalAlignment="Center" />
+                                        <Border Width="1" Height="12" Background="{StaticResource BorderDefaultBrush}" Margin="9,0" />
+                                        <TextBlock x:Name="HudPaceText" Text="0/min · série 0" FontFamily="{StaticResource MonoFontFamily}" FontSize="12" Foreground="{StaticResource AmberBrush}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="HudFeedbackText"
+                                               Text="Clique sur les cibles pour enchaîner"
+                                               HorizontalAlignment="Center"
+                                               Foreground="{StaticResource SecondaryTextBrush}"
+                                               FontSize="11"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Border>
 
-                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="18" Background="#D0101722" CornerRadius="7" Padding="12,8">
-                        <StackPanel>
-                            <TextBlock x:Name="CaptureStateText" Text="Initialisation…" FontSize="17" FontWeight="SemiBold" />
-                            <TextBlock Text="Raw Input pilote la caméra. Le clic gauche termine le flick armé."
-                                       Foreground="{StaticResource MutedTextBrush}"
-                                       Margin="0,3,0,0" />
-                            <TextBlock x:Name="SceneOrientationText"
-                                       Text="yaw 0.0° · pitch 0.0° · 0 FPS"
-                                       Foreground="#6F879F"
-                                       Margin="0,3,0,0" />
-                        </StackPanel>
+                            <!-- Telemetry Chip + FPS Cap + Fullscreen -->
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Background="{StaticResource PanelInsetBrush}"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="7"
+                                        Padding="10,5"
+                                        Margin="0,0,8,0"
+                                        VerticalAlignment="Center">
+                                    <TextBlock x:Name="SceneOrientationText"
+                                               Text="yaw 0.0° · pitch 0.0° · 0 FPS"
+                                               FontFamily="{StaticResource MonoFontFamily}"
+                                               Foreground="{StaticResource AccentBrush}"
+                                               FontSize="11.5"
+                                               FontWeight="Medium" />
+                                </Border>
+                                <ComboBox x:Name="FpsCapComboBox"
+                                          Width="104"
+                                          FontSize="11.5"
+                                          Margin="0,0,8,0"
+                                          SelectedIndex="1"
+                                          ToolTip="Fréquence de rendu OpenGL natif"
+                                          SelectionChanged="FpsCapComboBox_SelectionChanged">
+                                    <ComboBoxItem Content="FPS illimité" Tag="0" />
+                                    <ComboBoxItem Content="1000 FPS" Tag="1000" />
+                                    <ComboBoxItem Content="500 FPS" Tag="500" />
+                                    <ComboBoxItem Content="300 FPS" Tag="300" />
+                                    <ComboBoxItem Content="VSync" Tag="-1" />
+                                </ComboBox>
+                                <Button x:Name="FullScreenButton"
+                                        Padding="10,6"
+                                        ToolTip="Basculer en plein écran (F11)"
+                                        Click="FullScreen_Click">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path x:Name="FullScreenIconPath" Width="12" Height="12" Stretch="Uniform" Data="{StaticResource IconFullscreen}"
+                                              Stroke="{StaticResource TextBrush}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,6,0" />
+                                        <TextBlock x:Name="FullScreenButtonText" Text="Plein écran" FontSize="12" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
                     </Border>
 
+                    <!-- Viewport Row 1: Dedicated Native Win32 OpenGL 4.1 Hardware Surface -->
+                    <controls:NativeOpenGlViewport x:Name="GameViewport"
+                                                   Grid.Row="1"
+                                                   HorizontalAlignment="Stretch"
+                                                   VerticalAlignment="Stretch" />
+
+                    <!-- Viewport Row 2: Bottom Control & Action Dock -->
                     <Border x:Name="MouseLockHint"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Bottom"
-                            Margin="20"
-                            Background="#DC101722"
-                            BorderBrush="#38526D"
-                            BorderThickness="1"
-                            CornerRadius="7"
-                            Padding="14,9"
-                            IsHitTestVisible="False">
-                        <TextBlock x:Name="MouseLockHintText"
-                                   Text="Clique dans la scène pour capturer la souris · Échap pour la libérer"
-                                   Foreground="#D6E6F7" />
+                            Grid.Row="2"
+                            Background="#0C121D"
+                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                            BorderThickness="0,1,0,0"
+                            Padding="14,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Left: Capture Hint / End-of-Run Summary -->
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path Width="13" Height="13" Stretch="Uniform" Data="{StaticResource IconMouse}"
+                                          Stroke="{StaticResource MutedTextBrush}" StrokeThickness="1.35" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="MouseLockHintText"
+                                               Text="Clique dans la scène pour capturer la souris · Échap pour la libérer"
+                                               Foreground="{StaticResource SecondaryTextBrush}"
+                                               FontSize="12"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Border x:Name="SummaryMetricsBadge"
+                                        Background="{StaticResource AccentSoftBrush}"
+                                        BorderBrush="{StaticResource AccentBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="9,4"
+                                        Margin="0,5,0,0"
+                                        HorizontalAlignment="Left"
+                                        Visibility="Collapsed">
+                                    <TextBlock x:Name="SummaryMetricsText"
+                                               Foreground="{StaticResource AccentBrush}"
+                                               FontFamily="{StaticResource MonoFontFamily}"
+                                               FontWeight="SemiBold"
+                                               FontSize="11.5"
+                                               TextWrapping="Wrap" />
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Right: Primary Capture Action Cluster -->
+                            <StackPanel x:Name="ActionClusterPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="ArmButton"
+                                        Style="{StaticResource PrimaryButtonStyle}"
+                                        Padding="14,7"
+                                        Margin="0,0,8,0"
+                                        Click="Arm_Click">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Width="11" Height="11" Stretch="Uniform" Data="{StaticResource IconPlay}"
+                                              Fill="#F5FFFC" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="ArmButtonLabelText" Text="Armer" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <Border Background="#1D6659" BorderBrush="#2DA992" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock x:Name="ArmButtonShortcutText" Text="Espace" FontFamily="{StaticResource MonoFontFamily}" FontSize="10.5" Foreground="#DFFDF5" />
+                                        </Border>
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="CancelButton"
+                                        Style="{StaticResource DangerButtonStyle}"
+                                        Padding="11,7"
+                                        Margin="0,0,8,0"
+                                        Click="Cancel_Click">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Width="9" Height="9" Stretch="Uniform" Data="{StaticResource IconStop}"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Arrêter" VerticalAlignment="Center" />
+                                        <Border Background="#421C27" BorderBrush="#753145" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="7,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock Text="Échap" FontFamily="{StaticResource MonoFontFamily}" FontSize="10.5" Foreground="#FFD4DA" />
+                                        </Border>
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="ExcludeButton"
+                                        Padding="11,7"
+                                        ToolTip="Exclure le dernier essai enregistré de l'entraînement (Retour arrière)"
+                                        Click="Exclude_Click">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Width="13" Height="13" Stretch="Uniform" Data="{StaticResource IconBackspace}"
+                                              Stroke="{StaticResource SecondaryTextBrush}" StrokeThickness="1.35" StrokeLineJoin="Round" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Exclure" VerticalAlignment="Center" />
+                                        <Border Style="{StaticResource KbdBadgeStyle}" Margin="7,0,0,0">
+                                            <TextBlock Text="⌫" FontFamily="{StaticResource MonoFontFamily}" FontSize="10.5" Foreground="{StaticResource SecondaryTextBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
                     </Border>
-                    <Button x:Name="FullScreenButton"
-                            Panel.ZIndex="2"
-                            HorizontalAlignment="Right"
-                            VerticalAlignment="Top"
-                            Margin="18"
-                            Content="⛶  Plein écran  [F11]"
-                            Click="FullScreen_Click" />
                 </Grid>
             </Border>
 
-            <ScrollViewer x:Name="SidebarPanel" Grid.Column="1" VerticalScrollBarVisibility="Auto">
-                <StackPanel>
-                    <Border Background="{StaticResource PanelBrush}" CornerRadius="10" Padding="14" Margin="0,0,0,12">
-                        <StackPanel>
-                            <TextBlock Text="Dernier essai" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock Text="Endpoint" Foreground="{StaticResource MutedTextBrush}" />
-                                    <TextBlock x:Name="EndpointText" Text="—" FontSize="16" Margin="0,2,0,10" />
-                                    <TextBlock Text="Durée" Foreground="{StaticResource MutedTextBrush}" />
-                                    <TextBlock x:Name="DurationText" Text="—" FontSize="16" Margin="0,2,0,10" />
-                                    <TextBlock Text="Paquets" Foreground="{StaticResource MutedTextBrush}" />
-                                    <TextBlock x:Name="PacketCountText" Text="—" FontSize="16" Margin="0,2,0,10" />
-                                    <TextBlock Text="Intervalle médian / max" Foreground="{StaticResource MutedTextBrush}" />
-                                    <TextBlock x:Name="IntervalText" Text="—" FontSize="16" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Text="Distance parcourue" Foreground="{StaticResource MutedTextBrush}" />
-                                    <TextBlock x:Name="PathLengthText" Text="—" FontSize="16" Margin="0,2,0,10" />
-                                    <TextBlock Text="Fréquence effective" Foreground="{StaticResource MutedTextBrush}" />
-                                    <TextBlock x:Name="EffectiveHzText" Text="—" FontSize="16" Margin="0,2,0,10" />
-                                    <TextBlock Text="Statut" Foreground="{StaticResource MutedTextBrush}" />
-                                    <TextBlock x:Name="TrialStatusText" Text="—" FontSize="16" Margin="0,2,0,10" />
-                                    <TextBlock Text="Pauses &gt; 8 ms" Foreground="{StaticResource MutedTextBrush}" />
-                                    <TextBlock x:Name="PauseCountText" Text="—" FontSize="16" />
-                                </StackPanel>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
+            <!-- Right Column: Tabbed Studio Inspector Panel -->
+            <Grid x:Name="SidebarPanel" Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
 
-                    <Border Background="{StaticResource PanelBrush}" CornerRadius="10" Padding="14" Margin="0,0,0,12">
-                        <StackPanel>
-                            <TextBlock Text="Données" FontSize="18" FontWeight="SemiBold" />
-                            <TextBlock Text="Couverture direction / distance" FontWeight="SemiBold" Margin="0,8,0,0" />
-                            <TextBlock Text="Endpoints acceptés du dataset" Foreground="{StaticResource MutedTextBrush}" Margin="0,2,0,8" />
-                            <Canvas x:Name="CoverageCanvas" Height="230" Background="#0A1018" ClipToBounds="True" />
-                            <Button x:Name="SpeedCurvesButton"
-                                    Content="Voir les courbes de vitesse"
-                                    Margin="0,12,0,0"
-                                    IsEnabled="False"
-                                    Click="SpeedCurves_Click" />
-                        </StackPanel>
-                    </Border>
+                <!-- Segmented Tab Switcher -->
+                <Border Grid.Row="0"
+                        Background="#0C121D"
+                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="4"
+                        Margin="0,0,0,10">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
 
-                    <Border Background="{StaticResource PanelBrush}" CornerRadius="10" Padding="14">
-                        <StackPanel>
-                            <TextBlock Text="Génération et replay sandbox" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                    <Label Content="dx (counts)" />
-                                    <TextBox x:Name="GenerateDxTextBox" Text="800" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="1">
-                                    <Label Content="dy (counts)" />
-                                    <TextBox x:Name="GenerateDyTextBox" Text="-250" />
-                                </StackPanel>
-                            </Grid>
-                            <Grid Margin="0,8,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                    <Label Content="Seed" />
-                                    <TextBox x:Name="GenerateSeedTextBox" Text="42" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="1">
-                                    <Label Content="Mode de génération" />
-                                    <ComboBox x:Name="GenerationModeComboBox" SelectedIndex="0">
-                                        <ComboBoxItem Content="Diffusion — modèle entraîné" Tag="diffusion" />
-                                        <ComboBoxItem Content="Baseline — droite minimum-jerk" Tag="baseline" />
+                        <RadioButton x:Name="TabTrainingRadio"
+                                     Grid.Column="0"
+                                     GroupName="InspectorTabs"
+                                     IsChecked="True"
+                                     Style="{StaticResource InspectorTabRadioStyle}"
+                                     Checked="InspectorTab_Checked">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Width="13" Height="13" Stretch="Uniform" Data="{StaticResource IconTarget}"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                      StrokeThickness="1.4" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                <TextBlock Text="Entraînement" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton x:Name="TabSandboxRadio"
+                                     Grid.Column="1"
+                                     GroupName="InspectorTabs"
+                                     Style="{StaticResource InspectorTabRadioStyle}"
+                                     Checked="InspectorTab_Checked">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Width="13" Height="13" Stretch="Uniform" Data="{StaticResource IconSparkles}"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                      StrokeThickness="1.35" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                <TextBlock Text="Sandbox IA" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton x:Name="TabHardwareRadio"
+                                     Grid.Column="2"
+                                     GroupName="InspectorTabs"
+                                     Style="{StaticResource InspectorTabRadioStyle}"
+                                     Checked="InspectorTab_Checked">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Width="13" Height="13" Stretch="Uniform" Data="{StaticResource IconSliders}"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                      StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                <TextBlock Text="Matériel" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </RadioButton>
+                    </Grid>
+                </Border>
+
+                <!-- Tab 1: Entraînement (Exercise + Last Trial + Coverage) -->
+                <ScrollViewer x:Name="TrainingTabPanel" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,2,0">
+                    <StackPanel>
+                        <!-- Card 1: Exercice 3D -->
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,10">
+                                    <TextBlock Text="EXERCICE 3D" Style="{StaticResource SectionEyebrowStyle}" VerticalAlignment="Center" />
+                                    <TextBlock Text="Mode de capture" HorizontalAlignment="Right" FontSize="11" Foreground="{StaticResource MutedTextBrush}" VerticalAlignment="Center" />
+                                </DockPanel>
+
+                                <ComboBox x:Name="ExerciseComboBox"
+                                          DisplayMemberPath="DisplayName"
+                                          SelectionChanged="ExerciseComboBox_SelectionChanged" />
+
+                                <Border Background="{StaticResource PanelInsetBrush}"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="7"
+                                        Padding="10,7"
+                                        Margin="0,8,0,10">
+                                    <TextBlock x:Name="ExerciseDescriptionText"
+                                               Text="Choisis un exercice pour capturer des flicks en vraie situation."
+                                               TextWrapping="Wrap"
+                                               Foreground="{StaticResource SecondaryTextBrush}"
+                                               FontSize="11.5"
+                                               LineHeight="16" />
+                                </Border>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <Label Content="Difficulté" />
+                                        <ComboBox x:Name="DifficultyComboBox" SelectedIndex="0" SelectionChanged="ExerciseOptions_SelectionChanged">
+                                            <ComboBoxItem Content="Normal" Tag="Normal" />
+                                            <ComboBoxItem Content="Précision (petites)" Tag="Precision" />
+                                            <ComboBoxItem Content="Rapide" Tag="Speed" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <Label Content="Objectif" />
+                                        <ComboBox x:Name="GoalModeComboBox" SelectedIndex="0" SelectionChanged="ExerciseOptions_SelectionChanged">
+                                            <ComboBoxItem Content="Infini (libre)" Tag="Endless" />
+                                            <ComboBoxItem Content="Chrono 60 s" Tag="Timed60Seconds" />
+                                            <ComboBoxItem Content="Série 30 cibles" Tag="Quota30Hits" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 2: Dernier essai (Telemetry Grid) -->
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,10">
+                                    <TextBlock Text="DERNIER ESSAI" Style="{StaticResource SectionEyebrowStyle}" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="TrialStatusText"
+                                               Text="En attente"
+                                               HorizontalAlignment="Right"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource SecondaryTextBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               MaxWidth="240" />
+                                </DockPanel>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="8" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="8" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <Border Grid.Row="0" Grid.Column="0" Style="{StaticResource MetricTileStyle}">
+                                        <StackPanel>
+                                            <TextBlock Text="Endpoint (counts · °)" Style="{StaticResource MetricLabelStyle}" />
+                                            <TextBlock x:Name="EndpointText" Text="—" Style="{StaticResource MonoValueStyle}" FontSize="11.5" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Grid.Row="0" Grid.Column="2" Style="{StaticResource MetricTileStyle}">
+                                        <StackPanel>
+                                            <TextBlock Text="Distance parcourue" Style="{StaticResource MetricLabelStyle}" />
+                                            <TextBlock x:Name="PathLengthText" Text="—" Style="{StaticResource MonoValueStyle}" FontSize="11.5" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource MetricTileStyle}">
+                                        <StackPanel>
+                                            <TextBlock Text="Durée / Réaction" Style="{StaticResource MetricLabelStyle}" />
+                                            <TextBlock x:Name="DurationText" Text="—" Style="{StaticResource MonoValueStyle}" FontSize="11.5" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Grid.Row="2" Grid.Column="2" Style="{StaticResource MetricTileStyle}">
+                                        <StackPanel>
+                                            <TextBlock Text="Fréquence effective" Style="{StaticResource MetricLabelStyle}" />
+                                            <TextBlock x:Name="EffectiveHzText" Text="—" Style="{StaticResource MonoValueStyle}" FontSize="11.5" Foreground="{StaticResource AccentBrush}" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Grid.Row="4" Grid.Column="0" Style="{StaticResource MetricTileStyle}">
+                                        <StackPanel>
+                                            <TextBlock Text="Intervalle méd / max" Style="{StaticResource MetricLabelStyle}" />
+                                            <TextBlock x:Name="IntervalText" Text="—" Style="{StaticResource MonoValueStyle}" FontSize="11.5" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Grid.Row="4" Grid.Column="2" Style="{StaticResource MetricTileStyle}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0">
+                                                <TextBlock Text="Paquets" Style="{StaticResource MetricLabelStyle}" />
+                                                <TextBlock x:Name="PacketCountText" Text="—" Style="{StaticResource MonoValueStyle}" FontSize="11.5" Margin="0,3,0,0" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Text="Pauses &gt;8ms" Style="{StaticResource MetricLabelStyle}" />
+                                                <TextBlock x:Name="PauseCountText" Text="—" Style="{StaticResource MonoValueStyle}" FontSize="11.5" Margin="0,3,0,0" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 3: Données & Couverture Polar Radar -->
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="DONNÉES &amp; COUVERTURE" Style="{StaticResource SectionEyebrowStyle}" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Background="{StaticResource AccentSoftBrush}" BorderBrush="{StaticResource AccentBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="8,2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="DatasetCountBadgeText" Text="0 essais" FontFamily="{StaticResource MonoFontFamily}" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+                                    </Border>
+                                </Grid>
+
+                                <TextBlock x:Name="DatasetSummaryText"
+                                           Text="Chargement du dataset…"
+                                           Foreground="{StaticResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           FontSize="11.5"
+                                           LineHeight="16"
+                                           Margin="0,0,0,10" />
+
+                                <Border Background="#070C13"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="9"
+                                        ClipToBounds="True">
+                                    <Grid>
+                                        <Canvas x:Name="CoverageCanvas" Height="186" Background="Transparent" ClipToBounds="True" />
+                                        <TextBlock x:Name="CoverageScaleText"
+                                                   Text="max — counts"
+                                                   FontFamily="{StaticResource MonoFontFamily}"
+                                                   FontSize="10"
+                                                   Foreground="{StaticResource MutedTextBrush}"
+                                                   HorizontalAlignment="Right"
+                                                   VerticalAlignment="Bottom"
+                                                   Margin="0,0,8,5"
+                                                   IsHitTestVisible="False" />
+                                    </Grid>
+                                </Border>
+
+                                <Button x:Name="SpeedCurvesButton"
+                                        Margin="0,10,0,0"
+                                        IsEnabled="False"
+                                        Click="SpeedCurves_Click">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Width="14" Height="14" Stretch="Uniform" Data="{StaticResource IconActivity}"
+                                              Stroke="{StaticResource AccentBrush}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Margin="0,0,8,0" />
+                                        <TextBlock Text="Ouvrir les courbes de vitesse" FontWeight="Medium" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Tab 2: Sandbox IA (Trajectory Generation & 3D Replay) -->
+                <ScrollViewer x:Name="SandboxTabPanel" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,2,0" Visibility="Collapsed">
+                    <StackPanel>
+                        <!-- Card 1: Mode & Target Vector -->
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="GÉNÉRATEUR DE TRAJECTOIRE" Style="{StaticResource SectionEyebrowStyle}" Margin="0,0,0,10" />
+
+                                <Label Content="Moteur de génération" />
+                                <ComboBox x:Name="GenerationModeComboBox" SelectedIndex="0" Margin="0,0,0,10">
+                                    <ComboBoxItem Content="Diffusion — modèle entraîné" Tag="diffusion" />
+                                    <ComboBoxItem Content="Baseline — droite minimum-jerk" Tag="baseline" />
+                                </ComboBox>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <Label Content="dx (counts)" />
+                                        <TextBox x:Name="GenerateDxTextBox" Text="800" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <Label Content="dy (counts)" />
+                                        <TextBox x:Name="GenerateDyTextBox" Text="-250" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- Quick Vector Presets -->
+                                <WrapPanel Margin="0,2,0,10">
+                                    <Button Content="Court" Style="{StaticResource PresetChipButtonStyle}" Tag="220,-65" Margin="0,0,6,4" Click="VectorPreset_Click" />
+                                    <Button Content="Moyen" Style="{StaticResource PresetChipButtonStyle}" Tag="600,-180" Margin="0,0,6,4" Click="VectorPreset_Click" />
+                                    <Button Content="Grand" Style="{StaticResource PresetChipButtonStyle}" Tag="1150,-280" Margin="0,0,6,4" Click="VectorPreset_Click" />
+                                    <Button Content="Gauche ↙" Style="{StaticResource PresetChipButtonStyle}" Tag="-720,160" Margin="0,0,0,4" Click="VectorPreset_Click" />
+                                </WrapPanel>
+
+                                <Label Content="Seed aléatoire" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="GenerateSeedTextBox" Grid.Column="0" Text="42" />
+                                    <Button x:Name="RandomSeedButton"
+                                            Grid.Column="2"
+                                            Padding="10,6"
+                                            ToolTip="Générer une nouvelle seed aléatoire"
+                                            Click="RandomSeed_Click">
+                                        <Path Width="14" Height="14" Stretch="Uniform" Data="{StaticResource IconShuffle}"
+                                              Stroke="{StaticResource SecondaryTextBrush}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 2: Conditioning & Model Artifact -->
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="CONDITIONNEMENT &amp; MODÈLE" Style="{StaticResource SectionEyebrowStyle}" Margin="0,0,0,10" />
+
+                                <Label Content="Style de tâche (modèle v2)" />
+                                <ComboBox x:Name="GenerateTaskComboBox" SelectedIndex="0" Margin="0,0,0,10">
+                                    <ComboBoxItem Content="Auto (neutre)" Tag="" />
+                                    <ComboBoxItem Content="Flick libre" Tag="free_flick" />
+                                    <ComboBoxItem Content="Gridshot (vitesse)" Tag="static_gridshot" />
+                                    <ComboBoxItem Content="Sixshot (précision)" Tag="static_sixshot" />
+                                    <ComboBoxItem Content="Micro-ajustements" Tag="micro_adjust" />
+                                    <ComboBoxItem Content="Cibles mobiles" Tag="dynamic_strafe" />
+                                    <ComboBoxItem Content="Target Switching" Tag="target_switch" />
+                                    <ComboBoxItem Content="Drill couverture" Tag="coverage_drill" />
+                                </ComboBox>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <Label Content="Rayon cible (°)" />
+                                        <TextBox x:Name="GenerateTargetRadiusTextBox" Text="1.2" ToolTip="Rayon angulaire cible en degrés (vide = auto)" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <Label Content="Guidance CFG" />
+                                        <TextBox x:Name="GenerateGuidanceTextBox" Text="1.5" ToolTip="Classifier-Free Guidance (1.0 = standard, 1.5 = plus fidèle au style)" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Label Content="Dossier d'artefact (diffusion)" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="ArtifactPathTextBox" Grid.Column="0" Text="artifacts/latest" TextChanged="ArtifactPathTextBox_TextChanged" />
+                                    <Button x:Name="BrowseArtifactButton"
+                                            Grid.Column="2"
+                                            Padding="10,6"
+                                            ToolTip="Parcourir un dossier d'artefact entraîné"
+                                            Click="BrowseArtifact_Click">
+                                        <Path Width="14" Height="14" Stretch="Uniform" Data="{StaticResource IconFolder}"
+                                              Stroke="{StaticResource SecondaryTextBrush}" StrokeThickness="1.35" StrokeLineJoin="Round" />
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 3: Replay Actions & Result -->
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel>
+                                <TextBlock Text="REPLAY CAMÉRA 3D" Style="{StaticResource SectionEyebrowStyle}" Margin="0,0,0,10" />
+
+                                <Button x:Name="GenerateOnTargetButton"
+                                        Style="{StaticResource PrimaryButtonStyle}"
+                                        Padding="12,9"
+                                        Margin="0,0,0,8"
+                                        Click="GenerateOnTarget_Click">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Width="14" Height="14" Stretch="Uniform" Data="{StaticResource IconTarget}"
+                                              Stroke="#F5FFFC" StrokeThickness="1.5" Margin="0,0,8,0" />
+                                        <TextBlock Text="Rejouer sur cible 3D" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="GenerateButton"
+                                        Style="{StaticResource BlueButtonStyle}"
+                                        Padding="12,9"
+                                        Click="Generate_Click">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Width="11" Height="11" Stretch="Uniform" Data="{StaticResource IconPlay}"
+                                              Fill="#F2F7FF" Margin="0,0,8,0" />
+                                        <TextBlock Text="Générer et rejouer librement" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Border Background="{StaticResource PanelInsetBrush}"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="7"
+                                        Padding="10,8"
+                                        Margin="0,10,0,0">
+                                    <TextBlock x:Name="GenerationStatusText"
+                                               Text="Prêt à générer une trajectoire dans la scène sandbox."
+                                               TextWrapping="Wrap"
+                                               Foreground="{StaticResource SecondaryTextBrush}"
+                                               FontSize="11.5"
+                                               LineHeight="17" />
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Tab 3: Matériel (Raw Input Device + Calibration + Shortcuts) -->
+                <ScrollViewer x:Name="HardwareTabPanel" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,2,0" Visibility="Collapsed">
+                    <StackPanel>
+                        <!-- Card 1: Raw Input Mouse Interface -->
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="PÉRIPHÉRIQUE RAW INPUT" Style="{StaticResource SectionEyebrowStyle}" Margin="0,0,0,10" />
+
+                                <Label Content="Interface souris HID sélectionnée" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="DeviceComboBox"
+                                              Grid.Column="0"
+                                              SelectionChanged="DeviceComboBox_SelectionChanged">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding DisplayName}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding DisplayName}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
                                     </ComboBox>
-                                </StackPanel>
-                            </Grid>
-                            <Label Content="Artefact du modèle (requis pour diffusion)" Margin="0,8,0,0" />
-                            <TextBox x:Name="ArtifactPathTextBox" Text="artifacts/latest" />
-                            <Button x:Name="GenerateButton" Content="Générer et rejouer" Background="#315F9C" Margin="0,12,0,0" Click="Generate_Click" />
-                            <TextBlock x:Name="GenerationStatusText" TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}" Margin="0,9,0,0" />
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </ScrollViewer>
+                                    <Button Grid.Column="2"
+                                            Padding="10,6"
+                                            ToolTip="Actualiser la liste des interfaces souris HID"
+                                            Click="RefreshDevices_Click">
+                                        <Path Width="14" Height="14" Stretch="Uniform" Data="{StaticResource IconRefresh}"
+                                              Stroke="{StaticResource SecondaryTextBrush}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                    </Button>
+                                </Grid>
+
+                                <TextBlock Text="Seuls les paquets Raw Input de ce périphérique pilotent la caméra et alimentent le dataset."
+                                           Foreground="{StaticResource MutedTextBrush}"
+                                           FontSize="11"
+                                           TextWrapping="Wrap"
+                                           Margin="0,8,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 2: Sensor & 3D Camera Calibration -->
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="CALIBRATION CAPTEUR &amp; 3D" Style="{StaticResource SectionEyebrowStyle}" Margin="0,0,0,10" />
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <Label Content="DPI déclaré" />
+                                        <TextBox x:Name="DpiTextBox" Text="800" TextChanged="SensorCalibration_Changed" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <Label Content="Polling nominal (Hz)" />
+                                        <ComboBox x:Name="PollingComboBox" SelectedIndex="3" SelectionChanged="PollingComboBox_SelectionChanged">
+                                            <ComboBoxItem Content="125" />
+                                            <ComboBoxItem Content="250" />
+                                            <ComboBoxItem Content="500" />
+                                            <ComboBoxItem Content="1000" />
+                                            <ComboBoxItem Content="2000" />
+                                            <ComboBoxItem Content="4000" />
+                                            <ComboBoxItem Content="8000" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Label Content="Sensibilité 3D (°/mm)" />
+                                <TextBox x:Name="DisplayScaleTextBox" Text="1.25" Margin="0,0,0,10" TextChanged="SensorCalibration_Changed" />
+
+                                <!-- Live Computed FPS Calibration Readout -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource MetricTileStyle}">
+                                        <StackPanel>
+                                            <TextBlock Text="Distance 360°" Style="{StaticResource MetricLabelStyle}" />
+                                            <TextBlock x:Name="ComputedCmPer360Text" Text="28.8 cm" Style="{StaticResource MonoValueStyle}" Foreground="{StaticResource AccentBrush}" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="2" Style="{StaticResource MetricTileStyle}">
+                                        <StackPanel>
+                                            <TextBlock Text="Résolution angulaire" Style="{StaticResource MetricLabelStyle}" />
+                                            <TextBlock x:Name="ComputedDegPerCountText" Text="0.0397 °/ct" Style="{StaticResource MonoValueStyle}" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 3: Arming Shortcut Recorder -->
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="RACCOURCI D'ARMEMENT" Style="{StaticResource SectionEyebrowStyle}" Margin="0,0,0,10" />
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="ArmingShortcutButton"
+                                            Grid.Column="0"
+                                            Content="Espace"
+                                            FontFamily="{StaticResource MonoFontFamily}"
+                                            IsEnabled="False"
+                                            Click="ArmingShortcut_Click"
+                                            LostKeyboardFocus="ArmingShortcut_LostKeyboardFocus" />
+                                    <Button x:Name="ResetArmingShortcutButton"
+                                            Grid.Column="2"
+                                            Content="Réinitialiser"
+                                            IsEnabled="False"
+                                            Click="ResetArmingShortcut_Click" />
+                                </Grid>
+
+                                <TextBlock x:Name="ArmingShortcutHintText"
+                                           Text="Clique puis appuie sur une touche ou un bouton de souris · En exercice, le clic gauche tire et enchaîne automatiquement."
+                                           Foreground="{StaticResource MutedTextBrush}"
+                                           FontSize="11"
+                                           TextWrapping="Wrap"
+                                           LineHeight="15"
+                                           Margin="0,8,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 4: Controls Cheat-Sheet -->
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel>
+                                <TextBlock Text="COMMANDES RAPIDES" Style="{StaticResource SectionEyebrowStyle}" Margin="0,0,0,9" />
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border Grid.Row="0" Grid.Column="0" Style="{StaticResource KbdBadgeStyle}" Margin="0,0,10,6" HorizontalAlignment="Left">
+                                        <TextBlock Text="Clic scène" FontFamily="{StaticResource MonoFontFamily}" FontSize="10.5" Foreground="{StaticResource TextBrush}" />
+                                    </Border>
+                                    <TextBlock Grid.Row="0" Grid.Column="1" Text="Capturer et confiner la souris" FontSize="11.5" Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="0,0,0,6" />
+
+                                    <Border Grid.Row="1" Grid.Column="0" Style="{StaticResource KbdBadgeStyle}" Margin="0,0,10,6" HorizontalAlignment="Left">
+                                        <TextBlock Text="Échap" FontFamily="{StaticResource MonoFontFamily}" FontSize="10.5" Foreground="{StaticResource TextBrush}" />
+                                    </Border>
+                                    <TextBlock Grid.Row="1" Grid.Column="1" Text="Arrêter l'exercice puis libérer le curseur" FontSize="11.5" Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="0,0,0,6" />
+
+                                    <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource KbdBadgeStyle}" Margin="0,0,10,6" HorizontalAlignment="Left">
+                                        <TextBlock Text="⌫" FontFamily="{StaticResource MonoFontFamily}" FontSize="10.5" Foreground="{StaticResource TextBrush}" />
+                                    </Border>
+                                    <TextBlock Grid.Row="2" Grid.Column="1" Text="Exclure le dernier essai du dataset" FontSize="11.5" Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="0,0,0,6" />
+
+                                    <Border Grid.Row="3" Grid.Column="0" Style="{StaticResource KbdBadgeStyle}" Margin="0,0,10,0" HorizontalAlignment="Left">
+                                        <TextBlock Text="F11" FontFamily="{StaticResource MonoFontFamily}" FontSize="10.5" Foreground="{StaticResource TextBrush}" />
+                                    </Border>
+                                    <TextBlock Grid.Row="3" Grid.Column="1" Text="Mode plein écran immersif" FontSize="11.5" Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
         </Grid>
 
-        <Border x:Name="FooterPanel" Grid.Row="2" Background="{StaticResource PanelBrush}" CornerRadius="8" Padding="12,8" Margin="0,14,0,0">
+        <!-- Row 2: Slim Precision Telemetry Footer -->
+        <Border x:Name="FooterPanel"
+                Grid.Row="2"
+                Background="{StaticResource ChromeBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="16,6">
             <DockPanel>
-                <TextBlock x:Name="DroppedPacketText" DockPanel.Dock="Right" Text="File Raw Input : 0 en attente · 0 perte" Foreground="{StaticResource MutedTextBrush}" />
-                <TextBlock x:Name="FooterStatusText" Text="Démarrage…" Foreground="{StaticResource MutedTextBrush}" />
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                    <Ellipse x:Name="QueueHealthDot" Width="6" Height="6" Fill="{StaticResource AccentBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="DroppedPacketText"
+                               Text="File Raw Input : 0 en attente · 0 perte(s)"
+                               FontFamily="{StaticResource MonoFontFamily}"
+                               FontSize="11"
+                               Foreground="{StaticResource SecondaryTextBrush}" />
+                </StackPanel>
+                <TextBlock x:Name="FooterStatusText"
+                           Text="Démarrage…"
+                           FontSize="11.5"
+                           Foreground="{StaticResource MutedTextBrush}"
+                           TextTrimming="CharacterEllipsis" />
             </DockPanel>
         </Border>
     </Grid>

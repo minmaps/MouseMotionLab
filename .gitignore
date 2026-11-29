@@ -27,4 +27,6 @@ ml/*.egg-info/
 ml/src/*.egg-info/
 coverage/
 TestResults/
+/MouseMotionLab.exe
+
 

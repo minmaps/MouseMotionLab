@@ -1,21 +1,29 @@
 # Dataset SQLite
 
-La base `data/mousemotion.db` est en WAL et porte actuellement le schéma `3`. L’application
-migre automatiquement les schémas `1` et `2` sans toucher aux événements existants.
+La base `data/mousemotion.db` est en WAL et porte actuellement le schéma `4`. L’application
+migre automatiquement les schémas `1`, `2` et `3` sans toucher aux événements existants.
 
 - `profiles` : chemin Raw Input, nom affiché, DPI, polling nominal et sensibilité visuelle. Dans
   l’interface 3D, cette dernière est interprétée en degrés par millimètre.
 - `sessions` : profil, version de l’application, OS et fréquence QPC.
 - `trials` : segmentation, endpoint, durée, fréquence, médiane/max des intervalles,
-  pauses supérieures à 8 ms, statut et raison d’exclusion.
+  pauses supérieures à 8 ms, statut, raison d’exclusion et métadonnées d’exercice v4
+  (`task_type`, `exercise_run_id`, `chain_index`, `target_hit`, `target_radius_deg`,
+  `target_distance_world`, `target_angular_error_deg`, `target_ideal_dx_counts`,
+  `target_ideal_dy_counts`, `target_vel_x_deg_s`, `target_vel_y_deg_s`,
+  `initial_vel_x_mm_s`, `initial_vel_y_mm_s`, `start_yaw_deg`, `start_pitch_deg`,
+  `reaction_time_ms`).
 - `events` : ordre, ticks QPC, deltas bruts, molette, drapeaux des boutons et déplacement
   cumulé optionnel du curseur Windows (`cursor_dx_pixels`, `cursor_dy_pixels`) depuis l’origine
   diagnostique. Ces colonnes sont conservées pour compatibilité ; la scène FPS et le modèle
   utilisent les counts Raw Input.
 
 Les statuts `invalid`, `cancelled` et `excluded` restent en base pour audit mais ne sont pas
-chargés par `prepare`. Les seuils par défaut sont 20–1 000 ms et 0,5 mm. Les splits sont faits
-par session entière : aucune session ne peut se retrouver dans plusieurs partitions.
+chargés par `prepare`. En mode exercice, les clics ratés (`target_hit = 0`) sont aussi conservés en
+base mais écartés par défaut par `prepare` (option `--include-misses` pour les inclure), tandis que
+tous les anciens essais `free_flick` (`target_hit IS NULL`) et les tirs réussis (`target_hit = 1`)
+sont utilisés. Les seuils par défaut sont 20–1 000 ms et 0,5 mm. Les splits sont faits par session
+entière, avec équilibrage des tailles de sessions pour éviter une partition de validation dégénérée.
 
 La préparation interpole la position Raw Input cumulative sur une grille canonique de 1 ms,
 sans modifier les événements natifs. Les échantillons du curseur Windows sont conservés comme

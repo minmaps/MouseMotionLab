@@ -37,6 +37,23 @@ class DatabaseTrial:
     status: str
     rejection_reason: str | None
     events: tuple[DatabaseEvent, ...]
+    display_degrees_per_mm: float = 1.25
+    task_type: str = "free_flick"
+    exercise_run_id: str | None = None
+    chain_index: int = 0
+    target_hit: bool | None = None
+    target_radius_deg: float | None = None
+    target_distance_world: float | None = None
+    target_angular_error_deg: float | None = None
+    target_ideal_dx_counts: float | None = None
+    target_ideal_dy_counts: float | None = None
+    target_vel_x_deg_s: float | None = None
+    target_vel_y_deg_s: float | None = None
+    initial_vel_x_mm_s: float | None = None
+    initial_vel_y_mm_s: float | None = None
+    start_yaw_deg: float | None = None
+    start_pitch_deg: float | None = None
+    reaction_time_ms: float | None = None
 
 
 def sha256_file(path: str | Path) -> str:
@@ -72,6 +89,11 @@ def read_schema_version(connection: sqlite3.Connection) -> int:
     return int(row[0])
 
 
+def _optional_float(row: sqlite3.Row, name: str) -> float | None:
+    value = row[name]
+    return None if value is None else float(value)
+
+
 def iter_trials(
     database_path: str | Path,
     *,
@@ -84,11 +106,45 @@ def iter_trials(
     connection.row_factory = sqlite3.Row
     try:
         version = read_schema_version(connection)
-        if version not in {1, 2, 3}:
+        if version not in {1, 2, 3, 4}:
             raise ValueError(f"Unsupported SQLite dataset schema: {version}.")
+        profile_columns = {
+            str(row[1]) for row in connection.execute("PRAGMA table_info(profiles)").fetchall()
+        }
+        trial_columns = {
+            str(row[1]) for row in connection.execute("PRAGMA table_info(trials)").fetchall()
+        }
         event_columns = {
             str(row[1]) for row in connection.execute("PRAGMA table_info(events)").fetchall()
         }
+
+        display_scale_expr = (
+            "p.display_pixels_per_mm AS display_degrees_per_mm"
+            if "display_pixels_per_mm" in profile_columns
+            else "1.25 AS display_degrees_per_mm"
+        )
+        optional_trial_defs = (
+            ("task_type", "'free_flick'"),
+            ("exercise_run_id", "NULL"),
+            ("chain_index", "0"),
+            ("target_hit", "NULL"),
+            ("target_radius_deg", "NULL"),
+            ("target_distance_world", "NULL"),
+            ("target_angular_error_deg", "NULL"),
+            ("target_ideal_dx_counts", "NULL"),
+            ("target_ideal_dy_counts", "NULL"),
+            ("target_vel_x_deg_s", "NULL"),
+            ("target_vel_y_deg_s", "NULL"),
+            ("initial_vel_x_mm_s", "NULL"),
+            ("initial_vel_y_mm_s", "NULL"),
+            ("start_yaw_deg", "NULL"),
+            ("start_pitch_deg", "NULL"),
+            ("reaction_time_ms", "NULL"),
+        )
+        optional_trial_projection = ",\n                ".join(
+            f"t.{column}" if column in trial_columns else f"{default} AS {column}"
+            for column, default in optional_trial_defs
+        )
         cursor_projection = (
             "cursor_dx_pixels, cursor_dy_pixels"
             if {"cursor_dx_pixels", "cursor_dy_pixels"}.issubset(event_columns)
@@ -103,6 +159,7 @@ def iter_trials(
                 s.profile_id,
                 p.dpi,
                 p.nominal_polling_hz,
+                {display_scale_expr},
                 s.qpc_frequency,
                 t.armed_qpc,
                 t.first_motion_qpc,
@@ -110,7 +167,8 @@ def iter_trials(
                 t.target_dx,
                 t.target_dy,
                 t.status,
-                t.rejection_reason
+                t.rejection_reason,
+                {optional_trial_projection}
             FROM trials t
             JOIN sessions s ON s.id = t.session_id
             JOIN profiles p ON p.id = s.profile_id
@@ -147,6 +205,8 @@ def iter_trials(
                 )
                 for event in connection.execute(event_statement, (row["trial_id"],))
             )
+            raw_hit = row["target_hit"]
+            target_hit = None if raw_hit is None else bool(int(raw_hit))
             yield DatabaseTrial(
                 trial_id=str(row["trial_id"]),
                 session_id=str(row["session_id"]),
@@ -162,6 +222,25 @@ def iter_trials(
                 status=str(row["status"]),
                 rejection_reason=row["rejection_reason"],
                 events=events,
+                display_degrees_per_mm=max(float(row["display_degrees_per_mm"] or 1.25), 1e-3),
+                task_type=str(row["task_type"] or "free_flick"),
+                exercise_run_id=(
+                    None if row["exercise_run_id"] is None else str(row["exercise_run_id"])
+                ),
+                chain_index=int(row["chain_index"] or 0),
+                target_hit=target_hit,
+                target_radius_deg=_optional_float(row, "target_radius_deg"),
+                target_distance_world=_optional_float(row, "target_distance_world"),
+                target_angular_error_deg=_optional_float(row, "target_angular_error_deg"),
+                target_ideal_dx_counts=_optional_float(row, "target_ideal_dx_counts"),
+                target_ideal_dy_counts=_optional_float(row, "target_ideal_dy_counts"),
+                target_vel_x_deg_s=_optional_float(row, "target_vel_x_deg_s"),
+                target_vel_y_deg_s=_optional_float(row, "target_vel_y_deg_s"),
+                initial_vel_x_mm_s=_optional_float(row, "initial_vel_x_mm_s"),
+                initial_vel_y_mm_s=_optional_float(row, "initial_vel_y_mm_s"),
+                start_yaw_deg=_optional_float(row, "start_yaw_deg"),
+                start_pitch_deg=_optional_float(row, "start_pitch_deg"),
+                reaction_time_ms=_optional_float(row, "reaction_time_ms"),
             )
     finally:
         connection.close()

@@ -30,21 +30,40 @@ L’armement réinitialise seulement l’origine diagnostique du pointeur : il n
 l’orientation de caméra. Une lease unique restaure toujours le clip, la visibilité et la position
 d’origine lors de `Échap`, d’une perte de focus, d’une déconnexion, d’une erreur ou de la fermeture.
 
+## Exercices 3D et enchaînement
+
+`TrainingExerciseEngine` (dans `MouseMotionLab.Core`) simule 6 exercices en plus du mode
+**Flick libre** : **Gridshot**, **Sixshot**, **Micro-ajustements**, **Cibles mobiles**,
+**Target Switching 3D** et **Drill adaptatif (couverture)**. `OpenGlTrainingSceneRenderer`
+rend des sphères 3D éclairées (éclairage directionnel + halo Fresnel), des lignes/anneaux de
+profondeur au sol et des ondes d’impact ; un indicateur directionnel signale les cibles hors-champ.
+
+Pendant un exercice actif, chaque clic gauche évalue l’intersection rayon-sphère sur l’orientation
+exacte de la caméra au paquet Raw Input du clic, enrichit l’essai avec le contexte complet
+(`task_type`, rayon angulaire, erreur, vitesse cible, vitesse initiale de la main via
+`RawVelocityTracker`, pitch initial, temps de réaction) et ré-arme immédiatement l’essai suivant
+au même timestamp QPC pour capturer la continuité réelle.
+
 ## Représentation ML
 
 Les événements originaux restent intacts dans SQLite. Le prétraitement :
 
-1. interpole la position cumulative sur une grille de 1 ms entre le premier mouvement et le clic ;
-2. convertit les counts en millimètres avec le DPI déclaré ;
-3. tourne la trajectoire dans le repère longitudinal/lateral de sa cible ;
-4. soustrait une trajectoire minimum-jerk ;
-5. divise le résidu par la distance et le projette dans le sous-espace de somme nulle.
+1. filtre par défaut les tirs ratés d’exercice (`target_hit = 0`) tout en conservant les `free_flick`
+   existants et les tirs réussis (`target_hit = 1`) ;
+2. interpole la position cumulative sur une grille de 1 ms entre le premier mouvement et le clic ;
+3. convertit les counts en millimètres avec le DPI déclaré ;
+4. tourne la trajectoire, la vitesse cible et la vitesse initiale dans le repère longitudinal/latéral ;
+5. soustrait une trajectoire minimum-jerk, divise le résidu par la distance et projette à somme nulle.
 
-Le modèle de durée est un mélange de cinq gaussiennes sur `log(duration_ms)`. La trajectoire
-est produite par un U-Net 1D conditionné par distance, angle et durée. Pendant chaque étape
-DDIM, le résidu est reprojeté à somme nulle. La baseline atteint donc la cible, et le résidu ne
-peut pas déplacer cet endpoint. Le dernier invariant est assuré lors du retour aux counts par
-arrondi de la position cumulative, avec endpoint final forcé exactement.
+Le modèle de durée v2 est un réseau résiduel à mélange de cinq gaussiennes sur `log(duration_ms)`
+conditionné par 13 variables physiques/contextuelles (distance, direction, taille de cible, indice de
+difficulté de Fitts, vitesse cible, vitesse initiale, pitch, enchaînement) + embedding de tâche.
+La trajectoire est générée par un U-Net 1D profond à 4 niveaux `(64, 128, 256, 256)` avec noyau 5,
+canal de phase relative `t/L`, self-attention temporelle masquée au bottleneck, loss cinématique
+composite (bruit + position cumulée + régularité de vitesse pondérées par SNR), *context dropout* et
+*Classifier-Free Guidance* (CFG). Les artefacts v1 et les requêtes simples `(dx, dy, dpi)` restent
+entièrement rétro-compatibles. Pendant chaque étape DDIM, le résidu est reprojeté à somme nulle afin
+que l’endpoint final reste exact au count près.
 
 L’artefact conserve également le domaine de distance/durée et les percentiles de tortuosité et
 de déviation latérale du train. Une sortie diffusion dépassant le domaine est avertie ; un

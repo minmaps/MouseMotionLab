@@ -17,6 +17,7 @@ from mousemotion.baseline import (
 )
 from mousemotion.contracts import TrajectoryRequest, TrajectoryResult, TrajectorySample
 from mousemotion.coverage import target_feature
+from mousemotion.tasks import build_duration_condition, task_type_to_id
 
 
 def resolve_torch_device(selection: str = "auto") -> torch.device:
@@ -79,19 +80,54 @@ class TrajectoryGenerator:
             score *= math.exp(-2.0 * max(0.0, boundary_ratio - 1.0))
         return distance_mm, angle, feature, float(np.clip(score, 0.0, 1.0)), tuple(warnings)
 
+    @staticmethod
+    def _build_duration_vector(
+        request: TrajectoryRequest,
+        distance_mm: float,
+        angle: float,
+        base_feature: np.ndarray,
+        artifact: LoadedArtifact,
+    ) -> tuple[np.ndarray, int]:
+        if artifact.schema_version == 1 or len(artifact.duration_condition_mean) == 3:
+            return base_feature.astype(np.float32), 0
+        has_init_vel = (
+            request.initial_vel_x_mm_s is not None or request.initial_vel_y_mm_s is not None
+        )
+        duration_vector = build_duration_condition(
+            distance_mm=distance_mm,
+            angle_radians=angle,
+            target_radius_mm=request.target_radius_mm,
+            target_vel_x_mm_s=request.target_vel_x_mm_s,
+            target_vel_y_mm_s=request.target_vel_y_mm_s,
+            initial_vel_x_mm_s=request.initial_vel_x_mm_s,
+            initial_vel_y_mm_s=request.initial_vel_y_mm_s,
+            start_pitch_deg=request.start_pitch_deg,
+            is_chained=has_init_vel,
+        )
+        task_id = task_type_to_id(request.task_type)
+        return duration_vector, task_id
+
     def _sample_duration(
         self,
-        feature: np.ndarray,
+        duration_vector: np.ndarray,
+        task_id: int,
         seed: int,
         artifact: LoadedArtifact,
     ) -> float:
         normalized = (
-            feature.astype(np.float32) - artifact.duration_condition_mean
+            duration_vector.astype(np.float32) - artifact.duration_condition_mean
         ) / artifact.duration_condition_scale
         condition = torch.from_numpy(normalized).unsqueeze(0).to(artifact.device)
+        task_tensor = (
+            torch.tensor([task_id], dtype=torch.long, device=artifact.device)
+            if artifact.duration.num_tasks > 0
+            else None
+        )
         generator = torch.Generator(device=artifact.device)
         generator.manual_seed(seed & 0x7FFF_FFFF_FFFF_FFFF)
-        return float(artifact.duration.sample(condition, generator=generator).item())
+        return float(
+            artifact.duration.sample(condition, task_id=task_tensor, generator=generator).item()
+        )
 
     @staticmethod
     def _clamp_duration(
@@ -159,11 +195,14 @@ class TrajectoryGenerator:
         return residual * scale, (f"residual_scaled_to_training_geometry:{scale:.3f}",)
 
     def _generate_baseline(self, request: TrajectoryRequest) -> TrajectoryResult:
-        distance, _, feature, score, warnings = self._target_context(request)
+        distance, angle, feature, score, warnings = self._target_context(request)
         duration_ms = None
         version = "minimum-jerk-v1"
         if self.artifact is not None:
-            duration_ms = self._sample_duration(feature, request.seed, self.artifact)
+            duration_vec, task_id = self._build_duration_vector(
+                request, distance, angle, feature, self.artifact
+            )
+            duration_ms = self._sample_duration(duration_vec, task_id, request.seed, self.artifact)
             duration_ms, duration_warnings = self._clamp_duration(duration_ms, self.artifact)
             warnings = (*warnings, *duration_warnings)
             version = f"{self.artifact.metadata['modelVersion']}:minimum-jerk"
@@ -183,7 +222,10 @@ class TrajectoryGenerator:
         artifact: LoadedArtifact,
     ) -> TrajectoryResult:
         distance_mm, angle, feature, coverage_score, warnings = self._target_context(request)
-        duration_ms = self._sample_duration(feature, request.seed, artifact)
+        duration_vec, task_id = self._build_duration_vector(
+            request, distance_mm, angle, feature, artifact
+        )
+        duration_ms = self._sample_duration(duration_vec, task_id, request.seed, artifact)
         duration_ms, duration_warnings = self._clamp_duration(duration_ms, artifact)
         warnings = (*warnings, *duration_warnings)
         max_length = int(artifact.metadata["model"]["maxLength"])
@@ -195,19 +237,32 @@ class TrajectoryGenerator:
             duration_ms = max_length * 1_000.0 / canonical_hz
 
         raw_condition = np.asarray(
-            [feature[0], feature[1], feature[2], math.log1p(duration_ms)],
+            [*duration_vec.tolist(), math.log1p(duration_ms)],
             dtype=np.float32,
         )
         normalized_condition = (raw_condition - artifact.condition_mean) / artifact.condition_scale
         condition = torch.from_numpy(normalized_condition).unsqueeze(0).to(artifact.device)
+        task_tensor = (
+            torch.tensor([task_id], dtype=torch.long, device=artifact.device)
+            if artifact.schema_version >= 2
+            else None
+        )
         mask = torch.zeros((1, max_length), dtype=torch.float32, device=artifact.device)
         mask[:, :canonical_length] = 1.0
+        default_guidance = float(artifact.metadata["model"].get("guidanceScale", 1.0))
+        guidance_scale = (
+            float(request.guidance_scale)
+            if request.guidance_scale is not None
+            else (default_guidance if artifact.schema_version >= 2 else 1.0)
+        )
         generator = torch.Generator(device=artifact.device)
         generator.manual_seed(request.seed & 0x7FFF_FFFF_FFFF_FFFF)
         sampled = artifact.diffusion.sample(
             condition,
             mask,
+            task_id=task_tensor,
             sampling_steps=int(artifact.metadata["model"]["samplingSteps"]),
+            guidance_scale=guidance_scale,
             generator=generator,
         )[0, :, :canonical_length]
         residual = sampled.detach().cpu().numpy().T.astype(np.float64)

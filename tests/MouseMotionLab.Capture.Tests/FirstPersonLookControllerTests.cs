@@ -42,4 +42,19 @@ public sealed class FirstPersonLookControllerTests
         Assert.Equal(yawBeforeArm, controller.YawDegrees);
         Assert.Equal(pitchBeforeArm, controller.PitchDegrees);
     }
+
+    [Fact]
+    public void StepOrientationMatchesApplyRawDeltaAndGetOrientation()
+    {
+        var controller = new FirstPersonLookController();
+        controller.SetOrientation(175d, 80d);
+
+        var (stepYaw, stepPitch) = FirstPersonLookController.StepOrientation(175d, 80d, 200, -200, 0.05d);
+        var (liveYaw, livePitch) = controller.ApplyRawDeltaAndGetOrientation(200, -200, 0.05d);
+
+        Assert.Equal(stepYaw, liveYaw, precision: 8);
+        Assert.Equal(stepPitch, livePitch, precision: 8);
+        Assert.Equal(-175d, liveYaw, precision: 8);
+        Assert.Equal(85d, livePitch, precision: 8);
+    }
 }

@@ -16,6 +16,12 @@ from mousemotion.baseline import (
     project_zero_sum_numpy,
 )
 from mousemotion.database import DatabaseTrial, iter_trials, sha256_file, sqlite_snapshot
+from mousemotion.tasks import (
+    TASK_TYPES,
+    build_duration_condition,
+    normalize_task_type,
+    task_type_to_id,
+)
 
 FloatArray = NDArray[np.float32]
 BoolArray = NDArray[np.bool_]
@@ -29,6 +35,7 @@ class PreprocessConfig:
     max_duration_ms: float = 1_000.0
     min_distance_mm: float = 0.5
     split_seed: int = 42
+    include_misses: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +52,12 @@ class ProcessedTrial:
     target_counts: NDArray[np.int32]
     dpi: int
     armed_to_motion_ms: float
+    task_id: int
+    task_type: str
+    target_hit: int
+    target_radius_mm: float
+    fitts_id: float
+    reaction_time_ms: float
 
 
 @dataclass(slots=True)
@@ -64,13 +77,18 @@ class PreparedDataset:
     trial_ids: NDArray[np.str_]
     session_ids: NDArray[np.str_]
     metadata: dict[str, Any]
+    task_ids: NDArray[np.int32]
+    target_hits: NDArray[np.int8]
+    target_radius_mm: NDArray[np.float32]
+    fitts_ids: NDArray[np.float32]
+    reaction_times_ms: NDArray[np.float32]
 
     @classmethod
     def load(cls, root: str | Path, *, mmap_mode: str | None = "r") -> PreparedDataset:
         directory = Path(root)
         metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
         arrays: dict[str, NDArray[Any]] = {}
-        for name in (
+        required_names = (
             "residuals",
             "masks",
             "conditions",
@@ -84,10 +102,25 @@ class PreparedDataset:
             "splits",
             "trial_ids",
             "session_ids",
-        ):
+        )
+        for name in required_names:
             arrays[name] = np.load(
                 directory / f"{name}.npy", mmap_mode=mmap_mode, allow_pickle=False
             )
+        count = len(arrays["durations_ms"])
+        optional_defaults: dict[str, NDArray[Any]] = {
+            "task_ids": np.full(count, task_type_to_id("free_flick"), dtype=np.int32),
+            "target_hits": np.full(count, -1, dtype=np.int8),
+            "target_radius_mm": np.zeros(count, dtype=np.float32),
+            "fitts_ids": np.zeros(count, dtype=np.float32),
+            "reaction_times_ms": np.asarray(arrays["armed_to_motion_ms"], dtype=np.float32),
+        }
+        for name, fallback in optional_defaults.items():
+            file_path = directory / f"{name}.npy"
+            if file_path.is_file():
+                arrays[name] = np.load(file_path, mmap_mode=mmap_mode, allow_pickle=False)
+            else:
+                arrays[name] = fallback
         return cls(root=directory, metadata=metadata, **arrays)  # type: ignore[arg-type]
 
     def indices(self, split: str) -> NDArray[np.int64]:
@@ -103,6 +136,8 @@ def process_trial(
         return None, "invalid_qpc_frequency"
     if not trial.events:
         return None, "no_events"
+    if not config.include_misses and trial.target_hit is False:
+        return None, "target_missed"
     if any(
         current.qpc_ticks < previous.qpc_ticks
         for previous, current in zip(trial.events, trial.events[1:], strict=False)
@@ -182,11 +217,46 @@ def process_trial(
     residual[:, :length] = residual_active.T.astype(np.float32)
     mask = np.zeros(config.max_length, dtype=np.bool_)
     mask[:length] = True
-    duration_condition = np.asarray([math.log1p(distance_mm), sine, cosine], dtype=np.float32)
+
+    deg_per_mm = max(float(trial.display_degrees_per_mm), 1e-3)
+    target_radius_mm = (
+        float(trial.target_radius_deg) / deg_per_mm
+        if trial.target_radius_deg is not None and trial.target_radius_deg > 0.0
+        else None
+    )
+    target_vel_x_mm_s = (
+        float(trial.target_vel_x_deg_s) / deg_per_mm
+        if trial.target_vel_x_deg_s is not None
+        else None
+    )
+    target_vel_y_mm_s = (
+        float(trial.target_vel_y_deg_s) / deg_per_mm
+        if trial.target_vel_y_deg_s is not None
+        else None
+    )
+    duration_condition = build_duration_condition(
+        distance_mm=distance_mm,
+        angle_radians=angle,
+        target_radius_mm=target_radius_mm,
+        target_vel_x_mm_s=target_vel_x_mm_s,
+        target_vel_y_mm_s=target_vel_y_mm_s,
+        initial_vel_x_mm_s=trial.initial_vel_x_mm_s,
+        initial_vel_y_mm_s=trial.initial_vel_y_mm_s,
+        start_pitch_deg=trial.start_pitch_deg,
+        is_chained=trial.chain_index > 0,
+    )
     condition = np.asarray([*duration_condition, math.log1p(duration_ms)], dtype=np.float32)
     armed_to_motion_ms = max(
         0.0, (trial.first_motion_qpc - trial.armed_qpc) * 1_000.0 / trial.qpc_frequency
     )
+    reaction_time_ms = (
+        float(trial.reaction_time_ms)
+        if trial.reaction_time_ms is not None and trial.reaction_time_ms >= 0.0
+        else armed_to_motion_ms
+    )
+    normalized_task = normalize_task_type(trial.task_type)
+    target_hit_code = -1 if trial.target_hit is None else (1 if trial.target_hit else 0)
+    fitts_id = float(duration_condition[5])
     return (
         ProcessedTrial(
             trial_id=trial.trial_id,
@@ -201,13 +271,26 @@ def process_trial(
             target_counts=actual_target.astype(np.int32),
             dpi=trial.dpi,
             armed_to_motion_ms=armed_to_motion_ms,
+            task_id=task_type_to_id(normalized_task),
+            task_type=normalized_task,
+            target_hit=target_hit_code,
+            target_radius_mm=float(target_radius_mm or 0.0),
+            fitts_id=fitts_id,
+            reaction_time_ms=reaction_time_ms,
         ),
         None,
     )
 
 
 def assign_session_splits(session_ids: list[str], seed: int) -> dict[str, int]:
-    unique = np.asarray(sorted(set(session_ids)), dtype=np.str_)
+    """Assign entire sessions to train (0), validation (1), or test (2).
+
+    A session is never split across partitions. When enough sessions exist,
+    validation and test partitions aim for ~10-15% of total trials rather than
+    degenerating into a 1-trial session when session sizes are skewed.
+    """
+    counts = Counter(session_ids)
+    unique = np.asarray(sorted(counts.keys()), dtype=np.str_)
     if len(unique) == 0:
         return {}
     rng = np.random.default_rng(seed)
@@ -216,25 +299,57 @@ def assign_session_splits(session_ids: list[str], seed: int) -> dict[str, int]:
         return {str(unique[0]): 0}
     if len(unique) == 2:
         return {str(unique[0]): 0, str(unique[1]): 1}
+    if len(unique) == 3:
+        return {str(unique[0]): 2, str(unique[1]): 1, str(unique[2]): 0}
 
-    test_count = max(1, int(round(len(unique) * 0.1)))
-    validation_count = max(1, int(round(len(unique) * 0.1)))
-    while test_count + validation_count >= len(unique):
-        if validation_count > 1:
-            validation_count -= 1
-        elif test_count > 1:
-            test_count -= 1
-        else:
-            break
-    test_sessions = set(map(str, unique[:test_count]))
-    validation_sessions = set(map(str, unique[test_count : test_count + validation_count]))
+    total_trials = sum(counts.values())
+    target_holdout = max(1.0, total_trials * 0.12)
+    ordered = [str(session) for session in unique]
+
+    # Greedily select whole sessions for test, then validation, keeping at least
+    # 60% of trials and at least 1 session for training.
+    max_holdout_trials = int(math.floor(total_trials * 0.40))
+    test_sessions: set[str] = set()
+    val_sessions: set[str] = set()
+    test_total = 0
+    val_total = 0
+
+    def pick_partition(
+        remaining: list[str],
+        budget: int,
+    ) -> tuple[set[str], int]:
+        chosen: set[str] = set()
+        acc = 0
+        # Prefer a session close to target_holdout if one fits the budget.
+        fitting = [s for s in remaining if counts[s] <= budget]
+        if not fitting:
+            smallest = min(remaining, key=lambda s: counts[s])
+            return {smallest}, counts[smallest]
+        limit = min(budget, int(math.ceil(target_holdout * 1.35)))
+        for session in fitting:
+            if acc == 0 or acc + counts[session] <= limit:
+                chosen.add(session)
+                acc += counts[session]
+                if acc >= target_holdout:
+                    break
+        return chosen, acc
+
+    # Reserve at least 1 session for train and 1 for validation when picking test.
+    test_pool = ordered[:-2]
+    test_sessions, test_total = pick_partition(test_pool, max(1, max_holdout_trials // 2))
+    remaining_for_val = [s for s in ordered if s not in test_sessions][:-1]
+    val_budget = max(1, max_holdout_trials - test_total)
+    val_sessions, val_total = pick_partition(remaining_for_val, val_budget)
+
+    # Guarantee train has at least one session even on pathological counts.
+    if len(test_sessions) + len(val_sessions) >= len(ordered):
+        largest = max(ordered, key=lambda s: counts[s])
+        test_sessions.discard(largest)
+        val_sessions.discard(largest)
+
     return {
-        str(session): 2
-        if str(session) in test_sessions
-        else 1
-        if str(session) in validation_sessions
-        else 0
-        for session in unique
+        session: 2 if session in test_sessions else 1 if session in val_sessions else 0
+        for session in ordered
     }
 
 
@@ -286,6 +401,15 @@ def prepare_database(
         ),
         "trial_ids": np.asarray([item.trial_id for item in processed], dtype=np.str_),
         "session_ids": np.asarray([item.session_id for item in processed], dtype=np.str_),
+        "task_ids": np.asarray([item.task_id for item in processed], dtype=np.int32),
+        "target_hits": np.asarray([item.target_hit for item in processed], dtype=np.int8),
+        "target_radius_mm": np.asarray(
+            [item.target_radius_mm for item in processed], dtype=np.float32
+        ),
+        "fitts_ids": np.asarray([item.fitts_id for item in processed], dtype=np.float32),
+        "reaction_times_ms": np.asarray(
+            [item.reaction_time_ms for item in processed], dtype=np.float32
+        ),
     }
     for name, array in arrays.items():
         np.save(output / f"{name}.npy", array, allow_pickle=False)
@@ -295,8 +419,9 @@ def prepare_database(
         "validation": int(np.sum(arrays["splits"] == 1)),
         "test": int(np.sum(arrays["splits"] == 2)),
     }
+    task_counts = dict(sorted(Counter(item.task_type for item in processed).items()))
     metadata: dict[str, Any] = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "databaseSha256": dataset_hash,
         "sourceDatabase": str(database.resolve()),
         "totalAcceptedRows": total,
@@ -304,6 +429,10 @@ def prepare_database(
         "rejected": dict(sorted(rejected.items())),
         "splits": split_counts,
         "sessionSplit": split_by_session,
+        "taskVocabulary": list(TASK_TYPES),
+        "taskCounts": task_counts,
+        "conditionDim": int(arrays["conditions"].shape[1]),
+        "durationConditionDim": int(arrays["duration_conditions"].shape[1]),
         "config": {
             "canonicalHz": selected_config.canonical_hz,
             "maxLength": selected_config.max_length,
@@ -311,6 +440,7 @@ def prepare_database(
             "maxDurationMs": selected_config.max_duration_ms,
             "minDistanceMm": selected_config.min_distance_mm,
             "splitSeed": selected_config.split_seed,
+            "includeMisses": selected_config.include_misses,
         },
         "warnings": (["fewer_than_2000_trials"] if len(processed) < 2_000 else []),
     }

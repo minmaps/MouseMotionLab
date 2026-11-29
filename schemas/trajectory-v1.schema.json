@@ -14,7 +14,26 @@
         "dpi": { "type": "integer", "minimum": 100, "maximum": 100000 },
         "outputHz": { "type": "integer", "minimum": 125, "maximum": 8000 },
         "seed": { "type": "integer" },
-        "mode": { "enum": ["baseline", "diffusion"], "default": "diffusion" }
+        "mode": { "enum": ["baseline", "diffusion"], "default": "diffusion" },
+        "taskType": {
+          "enum": [
+            "unknown",
+            "free_flick",
+            "static_gridshot",
+            "static_sixshot",
+            "micro_adjust",
+            "dynamic_strafe",
+            "target_switch",
+            "coverage_drill"
+          ]
+        },
+        "targetRadiusMm": { "type": "number", "exclusiveMinimum": 0, "maximum": 500 },
+        "targetVelocityXMmPerSec": { "type": "number" },
+        "targetVelocityYMmPerSec": { "type": "number" },
+        "initialVelocityXMmPerSec": { "type": "number" },
+        "initialVelocityYMmPerSec": { "type": "number" },
+        "startPitchDeg": { "type": "number", "minimum": -90, "maximum": 90 },
+        "guidanceScale": { "type": "number", "minimum": 0, "maximum": 10 }
       },
       "allOf": [
         {

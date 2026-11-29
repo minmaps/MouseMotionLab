@@ -199,7 +199,7 @@ public sealed class DatasetRepositoryTests
             await verification.OpenAsync();
             await using var versionCommand = verification.CreateCommand();
             versionCommand.CommandText = "SELECT version FROM schema_info;";
-            Assert.Equal(3L, await versionCommand.ExecuteScalarAsync());
+            Assert.Equal(4L, await versionCommand.ExecuteScalarAsync());
             await using var columnsCommand = verification.CreateCommand();
             columnsCommand.CommandText = "PRAGMA table_info(trials);";
             await using var reader = await columnsCommand.ExecuteReaderAsync();
@@ -212,6 +212,12 @@ public sealed class DatasetRepositoryTests
             Assert.Contains("median_interval_us", columns);
             Assert.Contains("max_interval_us", columns);
             Assert.Contains("pause_count", columns);
+            Assert.Contains("task_type", columns);
+            Assert.Contains("target_hit", columns);
+            Assert.Contains("target_radius_deg", columns);
+            Assert.Contains("target_vel_x_deg_s", columns);
+            Assert.Contains("initial_vel_x_mm_s", columns);
+            Assert.Contains("reaction_time_ms", columns);
 
             await using var eventColumnsCommand = verification.CreateCommand();
             eventColumnsCommand.CommandText = "PRAGMA table_info(events);";
@@ -224,6 +230,88 @@ public sealed class DatasetRepositoryTests
 
             Assert.Contains("cursor_dx_pixels", eventColumns);
             Assert.Contains("cursor_dy_pixels", eventColumns);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TaskContextPersistsAndMissesAreFilteredFromEndpoints()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"mousemotionlab-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var database = Path.Combine(directory, "dataset.db");
+        try
+        {
+            var repository = new DatasetRepository(database);
+            await repository.InitializeAsync();
+            var profile = new CaptureProfile(Guid.NewGuid(), "dev", "Mouse", 800, 1_000, 1.25, DateTimeOffset.UtcNow);
+            await repository.UpsertProfileAsync(profile);
+            var session = new CaptureSession(Guid.NewGuid(), profile.Id, DateTimeOffset.UtcNow, "test", "windows", 1_000_000);
+            await repository.CreateSessionAsync(session);
+
+            var runId = Guid.NewGuid();
+            var hitTrial = TrialCapture.Create(
+                Guid.NewGuid(),
+                session.Id,
+                1,
+                0,
+                50_000,
+                250_000,
+                TrialStatus.Accepted,
+                null,
+                [new(50_000, 100, -20, 0, MouseButtonFlags.LeftDown, "dev")],
+                session.QpcFrequency,
+                taskContext: new TrialTaskContext(
+                    TaskType: TrainingTaskTypes.StaticSixshot,
+                    ExerciseRunId: runId,
+                    ChainIndex: 2,
+                    TargetHit: true,
+                    TargetRadiusDeg: 0.95d,
+                    TargetDistanceWorld: 28.5d,
+                    TargetAngularErrorDeg: 0.31d,
+                    TargetIdealDxCounts: 102d,
+                    TargetIdealDyCounts: -19d,
+                    TargetVelocityXDegPerSec: 12.5d,
+                    TargetVelocityYDegPerSec: -3.0d,
+                    InitialVelocityXMmPerSec: 45d,
+                    InitialVelocityYMmPerSec: -10d,
+                    StartYawDeg: 15d,
+                    StartPitchDeg: 8d,
+                    ReactionTimeMs: 50d));
+            var missTrial = TrialCapture.Create(
+                Guid.NewGuid(),
+                session.Id,
+                2,
+                250_000,
+                300_000,
+                450_000,
+                TrialStatus.Accepted,
+                null,
+                [new(300_000, 80, 10, 0, MouseButtonFlags.LeftDown, "dev")],
+                session.QpcFrequency,
+                taskContext: new TrialTaskContext(
+                    TaskType: TrainingTaskTypes.StaticSixshot,
+                    ExerciseRunId: runId,
+                    ChainIndex: 3,
+                    TargetHit: false,
+                    TargetRadiusDeg: 0.95d,
+                    TargetAngularErrorDeg: 1.8d));
+
+            await repository.SaveTrialAsync(hitTrial);
+            await repository.SaveTrialAsync(missTrial);
+
+            var endpoints = await repository.GetAcceptedEndpointsAsync();
+            Assert.Single(endpoints);
+            Assert.Equal((100, -20), endpoints[0]);
+
+            var summary = await repository.GetDatasetTaskSummaryAsync();
+            Assert.Equal(2, summary.TotalAccepted);
+            Assert.Equal(1, summary.HitTrials);
+            Assert.Equal(1, summary.MissedTrials);
+            Assert.Equal(2, summary.AcceptedByTask[TrainingTaskTypes.StaticSixshot]);
         }
         finally
         {

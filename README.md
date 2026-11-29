@@ -13,32 +13,39 @@ Le script installe si nécessaire le SDK .NET 10 et peut donc déclencher une de
 ```powershell
 .\scripts\bootstrap.ps1
 .\scripts\build.ps1
-.\scripts\run-capture.ps1
 ```
+
+Lancer ensuite directement `MouseMotionLab.exe` à la racine du dépôt (double-clic ou ligne de commande). Pour regénérer uniquement l’exécutable autonome, exécuter `.\scripts\publish-exe.ps1`.
 
 Le bootstrap installe PyTorch 2.14.1 CUDA 13.0 lorsqu’un pilote NVIDIA est détecté. Sur la
 machine actuelle, `torch.cuda.is_available()` reconnaît la GeForce RTX 3060 Ti.
 
-## Collecter
+## Collecter & Exercices 3D en situation réelle
 
 1. Choisir explicitement la souris Raw Input — les autres périphériques sont ignorés.
 2. Renseigner le DPI réel et le polling nominal.
-3. Cliquer dans la scène 3D. Le pointeur Windows est alors masqué et confiné à la scène ; les
-   deltas Raw Input font tourner la caméra comme dans un FPS et le viseur reste fixe au centre.
-4. Appuyer sur `Espace` (par défaut) pour armer. Dans **Raccourci pour armer**, cliquer sur le
-   raccourci puis appuyer sur la touche ou le bouton de souris souhaité, éventuellement avec
-   Ctrl, Alt ou Maj. Les clics gauche, droit, molette et les boutons Souris 4/5 sont acceptés.
-   Dans la scène, le raccourci souris utilise les paquets Raw Input de la souris sélectionnée.
-   Si le clic gauche arme, ce premier clic est consommé ; le clic gauche suivant termine le flick.
-   Le choix est conservé après un redémarrage ; **Réinitialiser** rétablit Espace. Échap
-   annule le choix. Échap, Retour arrière et F11 restent réservées aux actions existantes.
-   L’orientation courante est conservée : armer un essai ne
-   recentre ni la caméra ni le viseur.
-5. Effectuer le flick librement ; le premier delta Raw Input commence la trajectoire.
-6. Enfoncer le clic gauche pour terminer et étiqueter l’endpoint. La souris reste capturée afin
-   de pouvoir continuer à regarder autour de soi et enchaîner avec la touche d’armement choisie.
-7. Utiliser `Retour arrière` pour conserver mais exclure le dernier essai. `Échap` annule
-   l’essai éventuel puis libère immédiatement la souris.
+3. Choisir un **Exercice d’entraînement 3D** (plus la difficulté `Normal / Précision / Rapide` et
+   l’objectif `Infini / Chrono 60 s / Série 30 cibles`) :
+   - **Flick libre (manuel)** : mode libre historique (armement manuel avant chaque flick).
+   - **Gridshot (vitesse & rythme)** : 3 cibles moyennes enchaînées sans interruption.
+   - **Sixshot (précision Fitts)** : 6 petites cibles à profondeurs variées imposant une vraie phase
+     de décélération et de micro-correction.
+   - **Micro-ajustements** : petites cibles proches du viseur (2°–11°).
+   - **Cibles mobiles (interception)** : cibles en strafe avec changements de direction pour
+     apprendre l’anticipation et le timing de clic.
+   - **Target Switching 3D** : grands angles (25°–125°) et élévations variées avec indicateur
+     hors-champ.
+   - **Drill adaptatif (couverture)** : analyse ton dataset et place chaque cible dans les secteurs
+     distance/direction les moins couverts.
+4. Cliquer dans la scène 3D (le pointeur Windows est masqué et confiné), puis appuyer sur `Espace`
+   (ou le raccourci configuré) pour lancer l’exercice ou armer en mode libre.
+5. En mode exercice, **chaque clic gauche valide la cible et enchaîne automatiquement l’essai
+   suivant** (en enregistrant taille de cible, erreur angulaire, vitesse cible, vitesse initiale de
+   la main et temps de réaction). `Échap` arrête l’exercice puis libère la souris ; `Retour arrière`
+   exclut le dernier essai.
+6. Dans le panneau **Génération et replay sandbox**, tu peux choisir un style de tâche, un rayon de
+   cible (°), le facteur `CFG` et cliquer sur **Rejouer sur cible 3D** pour visualiser le modèle
+   sur une vraie cible dans la scène.
 
 Le bouton `Plein écran` ou la touche `F11` transforme la scène en véritable surface de jeu et
 masque les panneaux. Il faut terminer ou annuler l’essai courant avant de changer de mode. Quand
