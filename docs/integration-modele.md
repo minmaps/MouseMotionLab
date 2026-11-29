@@ -113,10 +113,11 @@ counts = arrondi(millimètres × DPI / 25,4)
 À 800 DPI, `(800, -250)` représente environ `(25,4 mm, -7,9375 mm)`.
 Le DPI affecte le conditionnement du modèle même si l'endpoint en counts reste identique.
 
-Dans la caméra de MouseMotionLab, la sensibilité `S` est exprimée en degrés par millimètre :
+Dans la caméra de MouseMotionLab, la sensibilité est configurée en `cm/360°` (`C`), ce qui
+correspond à `S = 36 / C` degrés par millimètre :
 
 ```text
-degrés_par_count = 25,4 × S / DPI
+degrés_par_count = 914,4 / (C × DPI)   # équivalent à 25,4 × S / DPI
 variation_yaw   =  dx × degrés_par_count
 variation_pitch = -dy × degrés_par_count
 ```

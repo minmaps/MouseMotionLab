@@ -51,8 +51,10 @@ Le bouton `Plein écran` ou la touche `F11` transforme la scène en véritable s
 masque les panneaux. Il faut terminer ou annuler l’essai courant avant de changer de mode. Quand
 la souris est capturée, un premier `Échap` la libère ; un second quitte le plein écran.
 
-La sensibilité 3D est exprimée en degrés par millimètre. La conversion appliquée à chaque count
-est `25,4 × sensibilité / DPI`. Le lacet est cyclique sur 360° et le pitch est limité à ±85°.
+La sensibilité de la souris est exprimée en `cm/360°` (distance physique pour un tour complet,
+`28,8 cm/360°` par défaut soit `1,25 °/mm`). La conversion appliquée à chaque count est
+`914,4 / (cm_par_360 × DPI)` (équivalent à `25,4 × (°/mm) / DPI`). Le lacet est cyclique sur 360°
+et le pitch est limité à ±85°.
 
 La liste représente les **interfaces souris HID**, pas nécessairement des souris physiques. Un
 clavier analogique, un pavé tactile ou un récepteur peut donc apparaître. MouseMotionLab affiche

@@ -85,7 +85,7 @@
                         WindowChrome.IsHitTestVisibleInChrome="True"
                         Style="{StaticResource GhostButtonStyle}"
                         Padding="10,4"
-                        ToolTip="Cliquer pour configurer la souris, le DPI, le polling et les raccourcis"
+                        ToolTip="Cliquer pour configurer la souris, le DPI, le cm/360°, le polling et les raccourcis"
                         Click="HeaderHardware_Click">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Path Width="13" Height="13" Stretch="Uniform" Data="{StaticResource IconMouse}"
@@ -100,7 +100,7 @@
                                    VerticalAlignment="Center" />
                         <Border Width="3" Height="3" CornerRadius="2" Background="{StaticResource MutedTextBrush}" Margin="8,0" VerticalAlignment="Center" />
                         <TextBlock x:Name="HeaderSensorText"
-                                   Text="800 DPI · 1000 Hz"
+                                   Text="800 DPI · 1000 Hz · 28.8 cm/360°"
                                    FontFamily="{StaticResource MonoFontFamily}"
                                    FontSize="11.5"
                                    Foreground="{StaticResource SecondaryTextBrush}"
@@ -631,6 +631,77 @@
                                         <TextBlock Text="Ouvrir les courbes de vitesse" FontWeight="Medium" />
                                     </StackPanel>
                                 </Button>
+
+                                <Button x:Name="MergeDatasetsButton"
+                                        Margin="0,8,0,0"
+                                        IsEnabled="False"
+                                        ToolTip="Sélectionne un ou plusieurs fichiers .db (ex. mousemotion1.db, mousemotion2.db…) pour fusionner leurs essais dans data/mousemotion.db sans doublons"
+                                        Click="MergeDatasets_Click">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Width="14" Height="14" Stretch="Uniform" Data="{StaticResource IconMerge}"
+                                              Stroke="{StaticResource AccentBrush}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Margin="0,0,8,0" />
+                                        <TextBlock x:Name="MergeDatasetsButtonText" Text="Fusionner des bases (.db)" FontWeight="Medium" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Border x:Name="MergeDatasetsResultPanel"
+                                        Background="{StaticResource PanelInsetBrush}"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="7"
+                                        Padding="9,7"
+                                        Margin="0,8,0,0"
+                                        Visibility="Collapsed">
+                                    <TextBlock x:Name="MergeDatasetsStatusText"
+                                               TextWrapping="Wrap"
+                                               Foreground="{StaticResource SecondaryTextBrush}"
+                                               FontSize="11" />
+                                </Border>
+
+                                <Button x:Name="ExportColabButton"
+                                        Style="{StaticResource BlueButtonStyle}"
+                                        Margin="0,8,0,0"
+                                        Padding="12,8"
+                                        IsEnabled="False"
+                                        ToolTip="Crée une copie cohérente de la base SQLite + code ML dans artifacts/colab-export/mousemotion-colab-bundle.zip et met à jour le notebook Colab"
+                                        Click="ExportColab_Click">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Width="14" Height="14" Stretch="Uniform" Data="{StaticResource IconExport}"
+                                              Stroke="#F2F7FF" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Margin="0,0,8,0" />
+                                        <TextBlock x:Name="ExportColabButtonText" Text="Exporter pour Colab (.zip)" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Border x:Name="ColabExportResultPanel"
+                                        Background="{StaticResource PanelInsetBrush}"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="7"
+                                        Padding="9,7"
+                                        Margin="0,8,0,0"
+                                        Visibility="Collapsed">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="ColabExportStatusText"
+                                                   Grid.Column="0"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{StaticResource SecondaryTextBrush}"
+                                                   FontSize="11"
+                                                   VerticalAlignment="Center" />
+                                        <Button x:Name="OpenColabFolderButton"
+                                                Grid.Column="2"
+                                                Padding="8,5"
+                                                ToolTip="Afficher le .zip dans l'Explorateur Windows"
+                                                Click="OpenColabFolder_Click">
+                                            <Path Width="13" Height="13" Stretch="Uniform" Data="{StaticResource IconFolder}"
+                                                  Stroke="{StaticResource SecondaryTextBrush}" StrokeThickness="1.35" StrokeLineJoin="Round" />
+                                        </Button>
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -865,8 +936,8 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <Label Content="Sensibilité 3D (°/mm)" />
-                                <TextBox x:Name="DisplayScaleTextBox" Text="1.25" Margin="0,0,0,10" TextChanged="SensorCalibration_Changed" />
+                                <Label Content="Sensibilité souris (cm/360°)" />
+                                <TextBox x:Name="CmPer360TextBox" Text="28.8" Margin="0,0,0,10" TextChanged="SensorCalibration_Changed" />
 
                                 <!-- Live Computed FPS Calibration Readout -->
                                 <Grid>
@@ -877,8 +948,8 @@
                                     </Grid.ColumnDefinitions>
                                     <Border Grid.Column="0" Style="{StaticResource MetricTileStyle}">
                                         <StackPanel>
-                                            <TextBlock Text="Distance 360°" Style="{StaticResource MetricLabelStyle}" />
-                                            <TextBlock x:Name="ComputedCmPer360Text" Text="28.8 cm" Style="{StaticResource MonoValueStyle}" Foreground="{StaticResource AccentBrush}" Margin="0,3,0,0" />
+                                            <TextBlock Text="Sensibilité 3D" Style="{StaticResource MetricLabelStyle}" />
+                                            <TextBlock x:Name="ComputedDegPerMmText" Text="1.25 °/mm" Style="{StaticResource MonoValueStyle}" Foreground="{StaticResource AccentBrush}" Margin="0,3,0,0" />
                                         </StackPanel>
                                     </Border>
                                     <Border Grid.Column="2" Style="{StaticResource MetricTileStyle}">

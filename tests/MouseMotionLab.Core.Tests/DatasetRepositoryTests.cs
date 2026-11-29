@@ -318,5 +318,395 @@ public sealed class DatasetRepositoryTests
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task MergeDatabasesCombinesMultipleSourcesPreservesContextAndSkipsDuplicatesAndSelf()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"mousemotionlab-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var targetPath = Path.Combine(directory, "mousemotion.db");
+        var friendOnePath = Path.Combine(directory, "mousemotion1.db");
+        var friendTwoPath = Path.Combine(directory, "friend's mousemotion (2).db");
+
+        try
+        {
+            var targetRepo = new DatasetRepository(targetPath);
+            await targetRepo.InitializeAsync();
+            await SeedSampleTrialAsync(
+                targetRepo,
+                deviceId: "self-mouse",
+                dpi: 800,
+                dx: 120,
+                dy: -30,
+                status: TrialStatus.Accepted,
+                taskContext: TrialTaskContext.FreeFlick);
+
+            var friendOneRepo = new DatasetRepository(friendOnePath);
+            await friendOneRepo.InitializeAsync();
+            var friendOneRunId = Guid.NewGuid();
+            var friendOneHitId = await SeedSampleTrialAsync(
+                friendOneRepo,
+                deviceId: "friend-1-mouse",
+                dpi: 1_600,
+                dx: 240,
+                dy: 45,
+                status: TrialStatus.Accepted,
+                taskContext: new TrialTaskContext(
+                    TaskType: TrainingTaskTypes.StaticSixshot,
+                    ExerciseRunId: friendOneRunId,
+                    ChainIndex: 1,
+                    TargetHit: true,
+                    TargetRadiusDeg: 0.85d,
+                    TargetDistanceWorld: 30d,
+                    TargetAngularErrorDeg: 0.22d,
+                    TargetIdealDxCounts: 242d,
+                    TargetIdealDyCounts: 44d,
+                    TargetVelocityXDegPerSec: 0d,
+                    TargetVelocityYDegPerSec: 0d,
+                    InitialVelocityXMmPerSec: 18d,
+                    InitialVelocityYMmPerSec: -4d,
+                    StartYawDeg: 10d,
+                    StartPitchDeg: -5d,
+                    ReactionTimeMs: 42d),
+                includeCursorSamples: true);
+            await SeedSampleTrialAsync(
+                friendOneRepo,
+                deviceId: "friend-1-mouse",
+                dpi: 1_600,
+                dx: 50,
+                dy: 50,
+                status: TrialStatus.Excluded,
+                taskContext: TrialTaskContext.FreeFlick);
+
+            var friendTwoRepo = new DatasetRepository(friendTwoPath);
+            await friendTwoRepo.InitializeAsync();
+            await SeedSampleTrialAsync(
+                friendTwoRepo,
+                deviceId: "friend-2-mouse",
+                dpi: 1_000,
+                dx: -180,
+                dy: 60,
+                status: TrialStatus.Accepted,
+                taskContext: new TrialTaskContext(
+                    TaskType: TrainingTaskTypes.StaticGridshot,
+                    ExerciseRunId: Guid.NewGuid(),
+                    ChainIndex: 0,
+                    TargetHit: true,
+                    TargetRadiusDeg: 2.1d));
+            await SeedSampleTrialAsync(
+                friendTwoRepo,
+                deviceId: "friend-2-mouse",
+                dpi: 1_000,
+                dx: -90,
+                dy: 10,
+                status: TrialStatus.Accepted,
+                taskContext: new TrialTaskContext(
+                    TaskType: TrainingTaskTypes.StaticGridshot,
+                    ExerciseRunId: Guid.NewGuid(),
+                    ChainIndex: 1,
+                    TargetHit: false,
+                    TargetRadiusDeg: 2.1d));
+
+            // Include target itself and a duplicate path to verify filtering and deduplication.
+            var firstMerge = await targetRepo.MergeDatabasesAsync(
+                [targetPath, friendOnePath, friendTwoPath, friendOnePath]);
+
+            Assert.Equal(2, firstMerge.MergedFileCount);
+            Assert.Equal(1, firstMerge.SkippedSelfCount);
+            Assert.Equal(4, firstMerge.ProfilesAdded);
+            Assert.Equal(4, firstMerge.SessionsAdded);
+            Assert.Equal(4, firstMerge.TrialsAdded);
+            Assert.Equal(3, firstMerge.AcceptedTrialsAdded);
+            Assert.Equal(0, firstMerge.DuplicateTrialsSkipped);
+            Assert.Equal(8, firstMerge.EventsAdded);
+
+            var summary = await targetRepo.GetDatasetTaskSummaryAsync();
+            Assert.Equal(4, summary.TotalAccepted);
+            Assert.Equal(2, summary.HitTrials);
+            Assert.Equal(1, summary.MissedTrials);
+            Assert.Equal(1, summary.AcceptedByTask[TrainingTaskTypes.FreeFlick]);
+            Assert.Equal(1, summary.AcceptedByTask[TrainingTaskTypes.StaticSixshot]);
+            Assert.Equal(2, summary.AcceptedByTask[TrainingTaskTypes.StaticGridshot]);
+
+            var endpoints = await targetRepo.GetAcceptedEndpointsAsync();
+            Assert.Equal(3, endpoints.Count);
+            Assert.Contains((120, -30), endpoints);
+            Assert.Contains((240, 45), endpoints);
+            Assert.Contains((-180, 60), endpoints);
+
+            // Verify v4 metadata and cursor samples survived intact.
+            await using (var verification = new Microsoft.Data.Sqlite.SqliteConnection(
+                             $"Data Source={targetPath};Pooling=False"))
+            {
+                await verification.OpenAsync();
+                await using var trialCommand = verification.CreateCommand();
+                trialCommand.CommandText = """
+                    SELECT task_type, target_hit, target_radius_deg, reaction_time_ms
+                    FROM trials
+                    WHERE id = $id;
+                    """;
+                trialCommand.Parameters.AddWithValue("$id", friendOneHitId.ToString("D"));
+                await using var reader = await trialCommand.ExecuteReaderAsync();
+                Assert.True(await reader.ReadAsync());
+                Assert.Equal(TrainingTaskTypes.StaticSixshot, reader.GetString(0));
+                Assert.Equal(1, reader.GetInt32(1));
+                Assert.Equal(0.85d, reader.GetDouble(2), 6);
+                Assert.Equal(42d, reader.GetDouble(3), 6);
+
+                await reader.DisposeAsync();
+                await using var eventCommand = verification.CreateCommand();
+                eventCommand.CommandText = """
+                    SELECT cursor_dx_pixels, cursor_dy_pixels
+                    FROM events
+                    WHERE trial_id = $id
+                    ORDER BY sequence;
+                    """;
+                eventCommand.Parameters.AddWithValue("$id", friendOneHitId.ToString("D"));
+                await using var eventReader = await eventCommand.ExecuteReaderAsync();
+                Assert.True(await eventReader.ReadAsync());
+                Assert.Equal(5, eventReader.GetInt32(0));
+                Assert.Equal(-2, eventReader.GetInt32(1));
+            }
+
+            // Re-merging the same files must be idempotent.
+            var secondMerge = await targetRepo.MergeDatabasesAsync([friendOnePath, friendTwoPath]);
+            Assert.Equal(2, secondMerge.MergedFileCount);
+            Assert.Equal(0, secondMerge.TrialsAdded);
+            Assert.Equal(0, secondMerge.AcceptedTrialsAdded);
+            Assert.Equal(4, secondMerge.DuplicateTrialsSkipped);
+            Assert.Equal(0, secondMerge.EventsAdded);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task MergeDatabasesSupportsLegacySchemaOneSources()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"mousemotionlab-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var targetPath = Path.Combine(directory, "target.db");
+        var legacySourcePath = Path.Combine(directory, "legacy-v1.db");
+
+        try
+        {
+            var targetRepo = new DatasetRepository(targetPath);
+            await targetRepo.InitializeAsync();
+
+            var sourceRepo = new DatasetRepository(legacySourcePath);
+            await sourceRepo.InitializeAsync();
+            await SeedSampleTrialAsync(
+                sourceRepo,
+                deviceId: "legacy-mouse",
+                dpi: 800,
+                dx: 300,
+                dy: -100,
+                status: TrialStatus.Accepted,
+                taskContext: TrialTaskContext.FreeFlick);
+
+            // Downgrade the source DB to schema v1 to simulate an older capture file.
+            await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(
+                             $"Data Source={legacySourcePath};Pooling=False"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    DROP INDEX IF EXISTS ix_trials_task_status;
+                    ALTER TABLE trials DROP COLUMN median_interval_us;
+                    ALTER TABLE trials DROP COLUMN max_interval_us;
+                    ALTER TABLE trials DROP COLUMN pause_count;
+                    ALTER TABLE trials DROP COLUMN task_type;
+                    ALTER TABLE trials DROP COLUMN exercise_run_id;
+                    ALTER TABLE trials DROP COLUMN chain_index;
+                    ALTER TABLE trials DROP COLUMN target_hit;
+                    ALTER TABLE trials DROP COLUMN target_radius_deg;
+                    ALTER TABLE trials DROP COLUMN target_distance_world;
+                    ALTER TABLE trials DROP COLUMN target_angular_error_deg;
+                    ALTER TABLE trials DROP COLUMN target_ideal_dx_counts;
+                    ALTER TABLE trials DROP COLUMN target_ideal_dy_counts;
+                    ALTER TABLE trials DROP COLUMN target_vel_x_deg_s;
+                    ALTER TABLE trials DROP COLUMN target_vel_y_deg_s;
+                    ALTER TABLE trials DROP COLUMN initial_vel_x_mm_s;
+                    ALTER TABLE trials DROP COLUMN initial_vel_y_mm_s;
+                    ALTER TABLE trials DROP COLUMN start_yaw_deg;
+                    ALTER TABLE trials DROP COLUMN start_pitch_deg;
+                    ALTER TABLE trials DROP COLUMN reaction_time_ms;
+                    ALTER TABLE events DROP COLUMN cursor_dx_pixels;
+                    ALTER TABLE events DROP COLUMN cursor_dy_pixels;
+                    UPDATE schema_info SET version = 1;
+                    """;
+                await command.ExecuteNonQueryAsync();
+            }
+
+            var result = await targetRepo.MergeDatabasesAsync([legacySourcePath]);
+            Assert.Equal(1, result.MergedFileCount);
+            Assert.Equal(1, result.TrialsAdded);
+            Assert.Equal(1, result.AcceptedTrialsAdded);
+            Assert.Equal(2, result.EventsAdded);
+
+            var summary = await targetRepo.GetDatasetTaskSummaryAsync();
+            Assert.Equal(1, summary.TotalAccepted);
+            Assert.Equal(1, summary.AcceptedByTask[TrainingTaskTypes.FreeFlick]);
+
+            var endpoints = await targetRepo.GetAcceptedEndpointsAsync();
+            Assert.Single(endpoints);
+            Assert.Equal((300, -100), endpoints[0]);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task MergeDatabasesFailsFastOnInvalidFileWithoutModifyingTarget()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"mousemotionlab-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var targetPath = Path.Combine(directory, "target.db");
+        var validSourcePath = Path.Combine(directory, "valid.db");
+        var corruptSourcePath = Path.Combine(directory, "corrupt.db");
+
+        try
+        {
+            var targetRepo = new DatasetRepository(targetPath);
+            await targetRepo.InitializeAsync();
+
+            var validSourceRepo = new DatasetRepository(validSourcePath);
+            await validSourceRepo.InitializeAsync();
+            await SeedSampleTrialAsync(
+                validSourceRepo,
+                deviceId: "valid-mouse",
+                dpi: 800,
+                dx: 100,
+                dy: 20,
+                status: TrialStatus.Accepted,
+                taskContext: TrialTaskContext.FreeFlick);
+
+            await File.WriteAllTextAsync(corruptSourcePath, "not a sqlite database");
+
+            await Assert.ThrowsAsync<InvalidDataException>(
+                () => targetRepo.MergeDatabasesAsync([validSourcePath, corruptSourcePath]));
+
+            var summary = await targetRepo.GetDatasetTaskSummaryAsync();
+            Assert.Equal(0, summary.TotalAccepted);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task MergeDatabasesReadsReadOnlySourceFile()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"mousemotionlab-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var targetPath = Path.Combine(directory, "target.db");
+        var readOnlySourcePath = Path.Combine(directory, "readonly.db");
+
+        try
+        {
+            var targetRepo = new DatasetRepository(targetPath);
+            await targetRepo.InitializeAsync();
+
+            var sourceRepo = new DatasetRepository(readOnlySourcePath);
+            await sourceRepo.InitializeAsync();
+            await SeedSampleTrialAsync(
+                sourceRepo,
+                deviceId: "ro-mouse",
+                dpi: 800,
+                dx: 210,
+                dy: -40,
+                status: TrialStatus.Accepted,
+                taskContext: TrialTaskContext.FreeFlick);
+
+            File.SetAttributes(readOnlySourcePath, FileAttributes.ReadOnly);
+
+            var result = await targetRepo.MergeDatabasesAsync([readOnlySourcePath]);
+            Assert.Equal(1, result.MergedFileCount);
+            Assert.Equal(1, result.AcceptedTrialsAdded);
+        }
+        finally
+        {
+            if (File.Exists(readOnlySourcePath))
+            {
+                File.SetAttributes(readOnlySourcePath, FileAttributes.Normal);
+            }
+
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task<Guid> SeedSampleTrialAsync(
+        DatasetRepository repository,
+        string deviceId,
+        int dpi,
+        int dx,
+        int dy,
+        TrialStatus status,
+        TrialTaskContext taskContext,
+        bool includeCursorSamples = false)
+    {
+        var profile = new CaptureProfile(
+            Guid.NewGuid(),
+            deviceId,
+            $"Mouse {deviceId}",
+            dpi,
+            1_000,
+            1.25d,
+            DateTimeOffset.UtcNow);
+        await repository.UpsertProfileAsync(profile);
+
+        var session = new CaptureSession(
+            Guid.NewGuid(),
+            profile.Id,
+            DateTimeOffset.UtcNow,
+            "test",
+            "windows",
+            1_000_000);
+        await repository.CreateSessionAsync(session);
+
+        var firstDx = dx / 2;
+        var firstDy = dy / 2;
+        var events = new[]
+        {
+            new RawMouseEvent(
+                10_000,
+                firstDx,
+                firstDy,
+                0,
+                MouseButtonFlags.None,
+                deviceId,
+                includeCursorSamples ? 5 : null,
+                includeCursorSamples ? -2 : null),
+            new RawMouseEvent(
+                30_000,
+                dx - firstDx,
+                dy - firstDy,
+                0,
+                MouseButtonFlags.LeftDown,
+                deviceId,
+                includeCursorSamples ? 12 : null,
+                includeCursorSamples ? -6 : null)
+        };
+
+        var trial = TrialCapture.Create(
+            Guid.NewGuid(),
+            session.Id,
+            1,
+            0,
+            10_000,
+            30_000,
+            status,
+            status == TrialStatus.Excluded ? "excluded_by_user" : null,
+            events,
+            session.QpcFrequency,
+            taskContext: taskContext);
+        await repository.SaveTrialAsync(trial);
+        return trial.Id;
+    }
 }
 

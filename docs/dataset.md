@@ -3,8 +3,9 @@
 La base `data/mousemotion.db` est en WAL et porte actuellement le schéma `4`. L’application
 migre automatiquement les schémas `1`, `2` et `3` sans toucher aux événements existants.
 
-- `profiles` : chemin Raw Input, nom affiché, DPI, polling nominal et sensibilité visuelle. Dans
-  l’interface 3D, cette dernière est interprétée en degrés par millimètre.
+- `profiles` : chemin Raw Input, nom affiché, DPI, polling nominal et sensibilité visuelle
+  (`display_pixels_per_mm`, stockée en degrés par millimètre : `36 / (cm/360°)` depuis le réglage
+  `cm/360°` de l’interface).
 - `sessions` : profil, version de l’application, OS et fréquence QPC.
 - `trials` : segmentation, endpoint, durée, fréquence, médiane/max des intervalles,
   pauses supérieures à 8 ms, statut, raison d’exclusion et métadonnées d’exercice v4
