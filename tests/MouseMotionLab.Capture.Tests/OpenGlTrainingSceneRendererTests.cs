@@ -1,4 +1,5 @@
 using MouseMotionLab.Capture.Services;
+using MouseMotionLab.Core.Domain;
 using OpenTK.Mathematics;
 
 namespace MouseMotionLab.Capture.Tests;
@@ -113,5 +114,48 @@ public sealed class OpenGlTrainingSceneRendererTests
             out _);
 
         Assert.False(visible);
+    }
+
+    [Fact]
+    public void ViewProjection_ValorantDefaultFovSpansExact103DegreesHorizontallyAt16By9()
+    {
+        var eye = new Vector3(0f, 1.7f, 0f);
+        var viewProjection = OpenGlTrainingSceneRenderer.CreateViewProjection(
+            1920,
+            1080,
+            0d,
+            0d,
+            CameraFov.Horizontal16By9ToVerticalDegrees(CameraFov.ValorantHorizontalFovDegrees));
+
+        // At 16:9 with 103° HFOV, a point at +51.5° yaw sits right on the right edge (NDC X = +1.0).
+        var rightEdgeDir = OpenGlTrainingSceneRenderer.CreateCameraDirection(51.5d, 0d);
+        var clip = Vector4.TransformRow(new Vector4(eye + rightEdgeDir * 10f, 1f), viewProjection);
+
+        Assert.True(clip.W > 0f);
+        Assert.InRange(clip.X / clip.W, 0.999f, 1.001f);
+        Assert.InRange(clip.Y / clip.W, -0.001f, 0.001f);
+    }
+
+    [Fact]
+    public void ViewProjection_WiderFovPullsOffCenterPointCloserToCenter()
+    {
+        var narrowProjection = OpenGlTrainingSceneRenderer.CreateViewProjection(
+            1920,
+            1080,
+            0d,
+            0d,
+            CameraFov.Horizontal16By9ToVerticalDegrees(80d));
+        var wideProjection = OpenGlTrainingSceneRenderer.CreateViewProjection(
+            1920,
+            1080,
+            0d,
+            0d,
+            CameraFov.Horizontal16By9ToVerticalDegrees(110d));
+        var offCenterPoint = new Vector4(2f, 1.7f, -10f, 1f);
+
+        var narrowClip = Vector4.TransformRow(offCenterPoint, narrowProjection);
+        var wideClip = Vector4.TransformRow(offCenterPoint, wideProjection);
+
+        Assert.True(MathF.Abs(wideClip.X / wideClip.W) < MathF.Abs(narrowClip.X / narrowClip.W));
     }
 }

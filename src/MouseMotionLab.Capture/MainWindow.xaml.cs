@@ -66,6 +66,7 @@ public partial class MainWindow : Window
     private int _cachedDpi = 800;
     private double _cachedDegreesPerCount =
         MouseSensitivity.CmPer360ToDegreesPerCount(MouseSensitivity.DefaultCmPer360, 800);
+    private double _cachedVerticalFovDegrees = CameraFov.DefaultVerticalFovDegrees;
 
     private readonly DispatcherTimer _visualTimer;
     private readonly List<(Guid Id, int Dx, int Dy)> _coverageEndpoints = new();
@@ -263,6 +264,14 @@ public partial class MainWindow : Window
     private void ArtifactPathTextBox_TextChanged(object sender, TextChangedEventArgs e) =>
         UpdateGenerationModeHint();
 
+    private void FovPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string tag } && FovTextBox is not null)
+        {
+            FovTextBox.Text = tag.Trim();
+        }
+    }
+
     private void SensorCalibration_Changed(object sender, TextChangedEventArgs e)
     {
         UpdateCalibrationReadout();
@@ -277,23 +286,33 @@ public partial class MainWindow : Window
 
     private void UpdateCalibrationReadout()
     {
-        if (DpiTextBox is null || CmPer360TextBox is null || PollingComboBox is null)
+        if (DpiTextBox is null || CmPer360TextBox is null || FovTextBox is null || PollingComboBox is null)
         {
             return;
         }
 
         var dpi = ParseIntegerOrDefault(DpiTextBox.Text, 800);
         var cmPer360 = ParseDoubleOrDefault(CmPer360TextBox.Text, double.NaN);
+        var horizontalFov = ParseDoubleOrDefault(FovTextBox.Text, double.NaN);
         var polling = (PollingComboBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "1000";
         var validCmPer360 = double.IsFinite(cmPer360) &&
             cmPer360 >= MouseSensitivity.MinCmPer360 &&
             cmPer360 <= MouseSensitivity.MaxCmPer360;
+        var validFov = double.IsFinite(horizontalFov) &&
+            horizontalFov >= CameraFov.MinHorizontalFovDegrees &&
+            horizontalFov <= CameraFov.MaxHorizontalFovDegrees;
 
         if (HeaderSensorText is not null)
         {
-            HeaderSensorText.Text = validCmPer360
-                ? string.Create(CultureInfo.InvariantCulture, $"{dpi} DPI · {polling} Hz · {cmPer360:0.##} cm/360°")
-                : string.Create(CultureInfo.InvariantCulture, $"{dpi} DPI · {polling} Hz");
+            var cmSegment = validCmPer360
+                ? string.Create(CultureInfo.InvariantCulture, $" · {cmPer360:0.##} cm/360°")
+                : string.Empty;
+            var fovSegment = validFov
+                ? string.Create(CultureInfo.InvariantCulture, $" · FOV {horizontalFov:0.##}°")
+                : string.Empty;
+            HeaderSensorText.Text = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{dpi} DPI · {polling} Hz{cmSegment}{fovSegment}");
         }
 
         if (ComputedDegPerMmText is not null && ComputedDegPerCountText is not null)
@@ -309,6 +328,19 @@ public partial class MainWindow : Window
             {
                 ComputedDegPerMmText.Text = "—";
                 ComputedDegPerCountText.Text = "—";
+            }
+        }
+
+        if (ComputedVerticalFovText is not null)
+        {
+            if (validFov)
+            {
+                var verticalFov = CameraFov.Horizontal16By9ToVerticalDegrees(horizontalFov);
+                ComputedVerticalFovText.Text = string.Create(CultureInfo.InvariantCulture, $"{verticalFov:F2}°");
+            }
+            else
+            {
+                ComputedVerticalFovText.Text = "—";
             }
         }
     }
@@ -957,6 +989,14 @@ public partial class MainWindow : Window
                 "sensibilité souris (cm/360°)",
                 MouseSensitivity.MinCmPer360,
                 MouseSensitivity.MaxCmPer360);
+            var horizontalFov = ParseDouble(
+                FovTextBox.Text,
+                "FOV 16:9 (°)",
+                CameraFov.MinHorizontalFovDegrees,
+                CameraFov.MaxHorizontalFovDegrees);
+            Volatile.Write(
+                ref _cachedVerticalFovDegrees,
+                CameraFov.Horizontal16By9ToVerticalDegrees(horizontalFov));
             var degreesPerMillimeter = MouseSensitivity.CmPer360ToDegreesPerMillimeter(cmPer360);
             await EnsureSessionAsync(descriptor, dpi, pollingHz, degreesPerMillimeter);
             if (_closing || (armedQpc.HasValue && !IsMouseLookActive))
@@ -1465,6 +1505,14 @@ public partial class MainWindow : Window
                 "sensibilité souris (cm/360°)",
                 MouseSensitivity.MinCmPer360,
                 MouseSensitivity.MaxCmPer360);
+            var horizontalFov = ParseDouble(
+                FovTextBox.Text,
+                "FOV 16:9 (°)",
+                CameraFov.MinHorizontalFovDegrees,
+                CameraFov.MaxHorizontalFovDegrees);
+            Volatile.Write(
+                ref _cachedVerticalFovDegrees,
+                CameraFov.Horizontal16By9ToVerticalDegrees(horizontalFov));
             var degreesPerMillimeter = MouseSensitivity.CmPer360ToDegreesPerMillimeter(cmPer360);
             var seed = long.TryParse(GenerateSeedTextBox.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedSeed)
                 ? parsedSeed
@@ -1759,6 +1807,7 @@ public partial class MainWindow : Window
         var wasActive = _exerciseEngine.IsActive;
         _exerciseEngine.Update(deltaSeconds, yaw, pitch);
         var aspect = pixelHeight > 0 ? (double)pixelWidth / pixelHeight : 16d / 9d;
+        var verticalFovDegrees = Volatile.Read(ref _cachedVerticalFovDegrees);
 
         _exerciseEngine.CopyRenderState(
             yaw,
@@ -1769,7 +1818,8 @@ public partial class MainWindow : Window
             out var offscreenIndicator,
             out var isActive,
             out var isCompleted,
-            out var hoveringTarget);
+            out var hoveringTarget,
+            verticalFovDegrees);
 
         if (wasActive && isCompleted)
         {
@@ -1834,7 +1884,8 @@ public partial class MainWindow : Window
             _renderTargetsBuffer,
             _renderBurstsBuffer,
             showSkyTargets,
-            hud);
+            hud,
+            verticalFovDegrees);
     }
 
     private bool AdvanceReplayOnRenderThread()
@@ -2011,6 +2062,16 @@ public partial class MainWindow : Window
         Volatile.Write(
             ref _cachedDegreesPerCount,
             MouseSensitivity.DegreesPerMillimeterToDegreesPerCount(degreesPerMillimeter, dpi));
+
+        var parsedFov = ParseDoubleOrDefault(FovTextBox.Text, double.NaN);
+        if (double.IsFinite(parsedFov) &&
+            parsedFov >= CameraFov.MinHorizontalFovDegrees &&
+            parsedFov <= CameraFov.MaxHorizontalFovDegrees)
+        {
+            Volatile.Write(
+                ref _cachedVerticalFovDegrees,
+                CameraFov.Horizontal16By9ToVerticalDegrees(parsedFov));
+        }
     }
 
     private void SetActiveTrialStartOrientation(double yawDegrees, double pitchDegrees)
@@ -2252,6 +2313,8 @@ public partial class MainWindow : Window
         DpiTextBox.IsEnabled = enabled;
         PollingComboBox.IsEnabled = enabled;
         CmPer360TextBox.IsEnabled = enabled;
+        FovTextBox.IsEnabled = enabled;
+        FovPresetsPanel.IsEnabled = enabled;
         ExerciseComboBox.IsEnabled = enabled;
         DifficultyComboBox.IsEnabled = enabled;
         GoalModeComboBox.IsEnabled = enabled;

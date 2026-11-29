@@ -150,7 +150,6 @@ public sealed class CoverageGapPlanner
 public sealed class TrainingExerciseEngine
 {
     public static readonly Vector3 CameraEye = new(0f, 1.7f, 0f);
-    private const double VerticalFovDegrees = 78d;
     private const double BurstDurationSeconds = 0.22d;
 
     private readonly object _gate = new();
@@ -539,7 +538,8 @@ public sealed class TrainingExerciseEngine
         out OffscreenIndicatorSnapshot indicator,
         out bool isActive,
         out bool isCompleted,
-        out bool hoveringAnyTarget)
+        out bool hoveringAnyTarget,
+        double? verticalFovDegrees = null)
     {
         targetsOut.Clear();
         burstsOut.Clear();
@@ -591,7 +591,8 @@ public sealed class TrainingExerciseEngine
                     currentYawDeg,
                     currentPitchDeg,
                     focusTarget.Position,
-                    viewportAspectRatio)
+                    viewportAspectRatio,
+                    verticalFovDegrees ?? CameraFov.DefaultVerticalFovDegrees)
                 : new OffscreenIndicatorSnapshot(false, 0d, 0d, 0d);
         }
     }
@@ -599,7 +600,8 @@ public sealed class TrainingExerciseEngine
     public ExerciseRenderSnapshot GetRenderSnapshot(
         double currentYawDeg,
         double currentPitchDeg,
-        double viewportAspectRatio)
+        double viewportAspectRatio,
+        double? verticalFovDegrees = null)
     {
         lock (_gate)
         {
@@ -638,7 +640,8 @@ public sealed class TrainingExerciseEngine
                     currentYawDeg,
                     currentPitchDeg,
                     focusTarget.Position,
-                    viewportAspectRatio)
+                    viewportAspectRatio,
+                    verticalFovDegrees ?? CameraFov.DefaultVerticalFovDegrees)
                 : new OffscreenIndicatorSnapshot(false, 0d, 0d, 0d);
 
             var totalShots = _hits + _misses;
@@ -989,7 +992,8 @@ public sealed class TrainingExerciseEngine
         double currentYawDeg,
         double currentPitchDeg,
         Vector3 targetPosition,
-        double aspectRatio)
+        double aspectRatio,
+        double verticalFovDegrees)
     {
         var toTarget = targetPosition - CameraEye;
         var length = toTarget.Length();
@@ -1009,7 +1013,10 @@ public sealed class TrainingExerciseEngine
         var y = Vector3.Dot(targetDir, up);
         var angularDistance = Math.Acos(Math.Clamp(z, -1f, 1f)) * 180d / Math.PI;
 
-        var tanHalfV = Math.Tan(DegreesToRadians(VerticalFovDegrees * 0.5d));
+        var clampedVerticalFov = double.IsFinite(verticalFovDegrees)
+            ? Math.Clamp(verticalFovDegrees, 10d, 170d)
+            : CameraFov.DefaultVerticalFovDegrees;
+        var tanHalfV = Math.Tan(DegreesToRadians(clampedVerticalFov * 0.5d));
         var tanHalfH = tanHalfV * Math.Max(0.5d, aspectRatio);
         if (z > 0.05f)
         {

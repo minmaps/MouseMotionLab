@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using MouseMotionLab.Core.Domain;
 using MouseMotionLab.Core.Training;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
@@ -87,7 +88,8 @@ public sealed class OpenGlTrainingSceneRenderer
         IReadOnlyList<SceneTargetSnapshot>? targets,
         IReadOnlyList<HitBurstSnapshot>? bursts,
         bool showSkyTargets,
-        HudOverlayState? hudOverlay = null)
+        HudOverlayState? hudOverlay = null,
+        double? verticalFovDegrees = null)
     {
         if (!_initialized)
         {
@@ -100,7 +102,12 @@ public sealed class OpenGlTrainingSceneRenderer
         GL.ClearColor(0.023f, 0.043f, 0.071f, 1f);
         GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
-        var viewProjection = CreateViewProjection(pixelWidth, pixelHeight, yawDegrees, pitchDegrees);
+        var viewProjection = CreateViewProjection(
+            pixelWidth,
+            pixelHeight,
+            yawDegrees,
+            pitchDegrees,
+            verticalFovDegrees);
 
         // 1. Static arena (floor, grid, pillars, cardinal walls, optional sky rings)
         GL.UseProgram(_program);
@@ -151,13 +158,22 @@ public sealed class OpenGlTrainingSceneRenderer
         int pixelWidth,
         int pixelHeight,
         double yawDegrees,
-        double pitchDegrees)
+        double pitchDegrees,
+        double? verticalFovDegrees = null)
     {
+        var vfov = verticalFovDegrees ?? CameraFov.DefaultVerticalFovDegrees;
+        if (!double.IsFinite(vfov) || vfov <= 0d || vfov >= 180d)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(verticalFovDegrees),
+                "Vertical field of view must be finite and strictly between 0 and 180 degrees.");
+        }
+
         var direction = CreateCameraDirection(yawDegrees, pitchDegrees);
         var eye = CameraEye;
         var view = Matrix4.LookAt(eye, eye + direction, Vector3.UnitY);
         var projection = Matrix4.CreatePerspectiveFieldOfView(
-            MathHelper.DegreesToRadians(78f),
+            MathHelper.DegreesToRadians((float)vfov),
             Math.Max(1, pixelWidth) / (float)Math.Max(1, pixelHeight),
             0.03f,
             240f);

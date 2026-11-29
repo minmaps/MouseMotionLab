@@ -85,7 +85,7 @@
                         WindowChrome.IsHitTestVisibleInChrome="True"
                         Style="{StaticResource GhostButtonStyle}"
                         Padding="10,4"
-                        ToolTip="Cliquer pour configurer la souris, le DPI, le cm/360°, le polling et les raccourcis"
+                        ToolTip="Cliquer pour configurer la souris, le DPI, le cm/360°, le FOV, le polling et les raccourcis"
                         Click="HeaderHardware_Click">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Path Width="13" Height="13" Stretch="Uniform" Data="{StaticResource IconMouse}"
@@ -100,7 +100,7 @@
                                    VerticalAlignment="Center" />
                         <Border Width="3" Height="3" CornerRadius="2" Background="{StaticResource MutedTextBrush}" Margin="8,0" VerticalAlignment="Center" />
                         <TextBlock x:Name="HeaderSensorText"
-                                   Text="800 DPI · 1000 Hz · 28.8 cm/360°"
+                                   Text="800 DPI · 1000 Hz · 28.8 cm/360° · FOV 103°"
                                    FontFamily="{StaticResource MonoFontFamily}"
                                    FontSize="11.5"
                                    Foreground="{StaticResource SecondaryTextBrush}"
@@ -936,12 +936,58 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <Label Content="Sensibilité souris (cm/360°)" />
-                                <TextBox x:Name="CmPer360TextBox" Text="28.8" Margin="0,0,0,10" TextChanged="SensorCalibration_Changed" />
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <Label Content="Sensibilité (cm/360°)" />
+                                        <TextBox x:Name="CmPer360TextBox" Text="28.8" TextChanged="SensorCalibration_Changed" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <Label Content="FOV Valorant 16:9 (°)" />
+                                        <TextBox x:Name="FovTextBox"
+                                                 Text="103"
+                                                 ToolTip="FOV horizontal 16:9 (convention Valorant : 103° par défaut = 70,53° vertical, plage 50–140°)"
+                                                 TextChanged="SensorCalibration_Changed" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- Quick FOV Presets (16:9 Horizontal / Valorant convention) -->
+                                <WrapPanel x:Name="FovPresetsPanel" Margin="0,0,0,10">
+                                    <Button Content="Valorant 103°"
+                                            Style="{StaticResource PresetChipButtonStyle}"
+                                            Tag="103"
+                                            Margin="0,0,6,4"
+                                            ToolTip="FOV natif de Valorant : 103° horizontal 16:9 (70,53° vertical)"
+                                            Click="FovPreset_Click" />
+                                    <Button Content="ADS 1.25×"
+                                            Style="{StaticResource PresetChipButtonStyle}"
+                                            Tag="90.3"
+                                            Margin="0,0,6,4"
+                                            ToolTip="Zoom ADS 1,25× Valorant (Vandal / Phantom) : 90,3° horizontal 16:9"
+                                            Click="FovPreset_Click" />
+                                    <Button Content="CS2 106.3°"
+                                            Style="{StaticResource PresetChipButtonStyle}"
+                                            Tag="106.26"
+                                            Margin="0,0,6,4"
+                                            ToolTip="FOV natif Counter-Strike 2 en 16:9 : 106,26° horizontal (73,74° vertical)"
+                                            Click="FovPreset_Click" />
+                                    <Button Content="110°"
+                                            Style="{StaticResource PresetChipButtonStyle}"
+                                            Tag="110"
+                                            Margin="0,0,0,4"
+                                            ToolTip="FOV large 110° horizontal 16:9 (77,55° vertical)"
+                                            Click="FovPreset_Click" />
+                                </WrapPanel>
 
                                 <!-- Live Computed FPS Calibration Readout -->
                                 <Grid>
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="8" />
                                         <ColumnDefinition Width="*" />
@@ -954,8 +1000,14 @@
                                     </Border>
                                     <Border Grid.Column="2" Style="{StaticResource MetricTileStyle}">
                                         <StackPanel>
-                                            <TextBlock Text="Résolution angulaire" Style="{StaticResource MetricLabelStyle}" />
+                                            <TextBlock Text="Résolution" Style="{StaticResource MetricLabelStyle}" />
                                             <TextBlock x:Name="ComputedDegPerCountText" Text="0.0397 °/ct" Style="{StaticResource MonoValueStyle}" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="4" Style="{StaticResource MetricTileStyle}">
+                                        <StackPanel>
+                                            <TextBlock Text="FOV vertical" Style="{StaticResource MetricLabelStyle}" />
+                                            <TextBlock x:Name="ComputedVerticalFovText" Text="70.53°" Style="{StaticResource MonoValueStyle}" Margin="0,3,0,0" />
                                         </StackPanel>
                                     </Border>
                                 </Grid>
