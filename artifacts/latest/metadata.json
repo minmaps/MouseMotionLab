@@ -1,19 +1,19 @@
 {
-  "bestValidationLoss": 0.2036104965955019,
+  "bestValidationLoss": 0.2019016146659851,
   "coverage": {
     "method": "standardized_knn",
     "neighbors": 5,
-    "referenceCount": 1173,
-    "threshold": 0.735223759035326
+    "referenceCount": 1604,
+    "threshold": 0.5735728450979929
   },
-  "createdUtc": "2026-11-25T13:51:21.030326+00:00",
-  "datasetSha256": "19c0fc9ec544586820fa31e50cc79b68f11295738ecdd87131f0ab4a48bebf68",
-  "finalDurationLoss": 0.023978492043711042,
+  "createdUtc": "2026-11-29T16:49:24.766376+00:00",
+  "datasetSha256": "d0118f11fb6e6d713aa83e682e0cf974aeab82a4f94355be1f793f9d30005867",
+  "finalDurationLoss": -0.2250976337138379,
   "finalLoss": {
     "epoch": 500.0,
     "learningRate": 1.6002241975103685e-05,
-    "trainLoss": 0.13071402122040052,
-    "validationLoss": 0.23525471133845194
+    "trainLoss": 0.1306077509307035,
+    "validationLoss": 0.20921036079525948
   },
   "model": {
     "canonicalHz": 1000,
@@ -38,13 +38,18 @@
     "useAttention": true,
     "usePhaseChannel": true
   },
-  "modelVersion": "mousemotion-diffusion-v2-20261125T135121Z",
-  "preparedDataset": "/content/mousemotion-20261125T132419730421Z/prepared",
+  "modelVersion": "mousemotion-diffusion-v2-20261129T164924Z",
+  "preparedDataset": "/content/mousemotion-20261129T161132051457Z/prepared",
   "schemaVersion": 2,
   "seed": 42,
   "taskCounts": {
-    "free_flick": 866,
-    "static_gridshot": 307
+    "coverage_drill": 39,
+    "dynamic_strafe": 54,
+    "free_flick": 507,
+    "micro_adjust": 143,
+    "static_gridshot": 518,
+    "static_sixshot": 288,
+    "target_switch": 55
   },
   "taskVocabulary": [
     "unknown",
@@ -89,25 +94,23 @@
   },
   "trainingDomain": {
     "distanceMm": {
-      "max": 184.51104736328125,
+      "max": 212.79429626464844,
       "min": 0.5080000162124634
     },
     "durationMs": {
-      "max": 952.9959106445312,
+      "max": 998.5208740234375,
       "min": 34.96200180053711
     }
   },
   "trainingGeometry": {
-    "backtrackFractionP95": 0.01330690671517697,
-    "lateralFractionMedian": 0.026657705137040466,
-    "lateralFractionP95": 0.16279443023086043,
-    "overshootFractionP95": 0.05305719061685123,
-    "pathRatioMedian": 1.0255983546880567,
-    "pathRatioP95": 1.3135562816832942
+    "backtrackFractionP95": 0.04935792070977817,
+    "lateralFractionMedian": 0.041019259557401704,
+    "lateralFractionP95": 0.2903870416409967,
+    "overshootFractionP95": 0.11809074116824109,
+    "pathRatioMedian": 1.0509570010856037,
+    "pathRatioP95": 1.8177291274560874
   },
-  "trainingRows": 1173,
-  "validationRows": 210,
-  "warnings": [
-    "fewer_than_2000_trials"
-  ]
+  "trainingRows": 1604,
+  "validationRows": 314,
+  "warnings": []
 }
